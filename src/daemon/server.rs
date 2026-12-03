@@ -149,42 +149,40 @@ pub fn run_once<R: Runner>(_paths: &Paths, store: &Store, runner: &R) -> Result<
     } else {
         return Err(command_failed("tmux", &tmux_list_args, &tmux_output.stderr));
     };
-    let mut default_session_present = sessions
-        .iter()
-        .any(|session_name| session_name == &server.default_session);
-    let mut reconciliation_note = None;
-
-    if !default_session_present {
-        match run_checked(runner, "tmux", &new_session_args(&server.default_session)) {
-            Ok(_) => {
-                default_session_present = true;
-                if !sessions
-                    .iter()
-                    .any(|session_name| session_name == &server.default_session)
-                {
-                    sessions.push(server.default_session.clone());
-                }
-                reconciliation_note = Some(format!(
-                    "reconciled missing default session '{}'",
-                    server.default_session
-                ));
-            }
-            Err(error) => {
-                reconciliation_note = Some(format!(
-                    "failed to create default session '{}': {error}",
-                    server.default_session
-                ));
-            }
+    let mut desired_sessions = vec![server.default_session.clone()];
+    for name in &server.boot_sessions {
+        if !desired_sessions.contains(name) {
+            desired_sessions.push(name.clone());
         }
     }
-
-    let healthy = tailscale_ok && default_session_present;
+    let mut notes = Vec::new();
+    for name in &desired_sessions {
+        if sessions.contains(name) {
+            continue;
+        }
+        let label = if name == &server.default_session {
+            "default"
+        } else {
+            "pinned"
+        };
+        match run_checked(runner, "tmux", &new_session_args(name)) {
+            Ok(_) => {
+                sessions.push(name.clone());
+                notes.push(format!("reconciled missing {label} session '{name}'"));
+            }
+            Err(error) => notes.push(format!(
+                "failed to create {label} session '{name}': {error}"
+            )),
+        }
+    }
+    let default_session_present = sessions.contains(&server.default_session);
+    let healthy = tailscale_ok && desired_sessions.iter().all(|name| sessions.contains(name));
     let mut summary = if healthy {
         "server daemon healthy".to_string()
     } else {
         "server daemon degraded".to_string()
     };
-    if let Some(note) = reconciliation_note {
+    for note in notes {
         summary.push_str(&format!("; {note}"));
     }
 

@@ -9,7 +9,10 @@ use crate::model::config::SyncPairConfig;
 use crate::model::state::{State, SyncPairState};
 use crate::process::runner::{command_failed, Output, Runner};
 use crate::sync::service::normalize_local_path;
-use crate::tooling::et::build_remote_command_args_with_options;
+use crate::tooling::et::{
+    build_ensure_sessions_args_with_options, build_remote_command_args_with_options,
+    SESSION_RECONCILE_STATUS_MARKER,
+};
 use crate::tooling::mutagen::{list_args, parse_list_output, ListedSession};
 use crate::tooling::tailscale::{parse_status_json, status_args};
 
@@ -212,19 +215,47 @@ pub fn run_once<R: Runner>(paths: &Paths, store: &Store, runner: &R) -> Result<(
     } else {
         false
     };
-    let healthy = tailscale_ok && server_reachable && all_syncs_active;
+    let mut pinned = client.pinned.clone();
+    pinned.sort();
+    pinned.dedup();
+    let pins_ok = if pinned.is_empty() {
+        true
+    } else if server_reachable {
+        let output = runner.run(
+            "et",
+            &build_ensure_sessions_args_with_options(
+                &client.paired_server,
+                client.server_ssh_user.as_deref(),
+                client.server_etterminal_path.as_deref(),
+                &pinned,
+            ),
+        )?;
+        let statuses = output
+            .stdout
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix(SESSION_RECONCILE_STATUS_MARKER))
+            .collect::<Vec<_>>();
+        output.success && statuses == ["0"]
+    } else {
+        false
+    };
+    let healthy = tailscale_ok && server_reachable && all_syncs_active && pins_ok;
+    let mut summary = health_summary(tailscale_ok, server_reachable, healthy);
+    if server_reachable && !pins_ok {
+        summary.push_str("; pinned sessions could not be restored");
+    }
 
     store.save_state(&State {
         role: config.role,
         tailscale_ok,
         server_reachable,
         healthy,
-        summary: health_summary(tailscale_ok, server_reachable, healthy),
+        summary,
         tailscale_dns: tailscale_status.dns_name,
         daemon_healthy: true,
         daemon_heartbeat_unix: current_unix_seconds()?,
         default_session_present: false,
-        known_sessions: vec![],
+        known_sessions: if pins_ok { pinned } else { vec![] },
         syncs,
     })?;
 

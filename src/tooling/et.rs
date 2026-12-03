@@ -1,6 +1,29 @@
 pub const SESSION_LIST_BEGIN_MARKER: &str = "__ETERNALMAC_SESSIONS_BEGIN__";
 pub const SESSION_LIST_END_MARKER: &str = "__ETERNALMAC_SESSIONS_END__";
 pub const SESSION_LIST_STATUS_MARKER: &str = "__ETERNALMAC_SESSIONS_STATUS__:";
+pub const SESSION_RECONCILE_STATUS_MARKER: &str = "__ETERNALMAC_RECONCILE_STATUS__:";
+
+pub fn build_ensure_sessions_args_with_options(
+    server: &str,
+    server_ssh_user: Option<&str>,
+    server_etterminal_path: Option<&str>,
+    sessions: &[String],
+) -> Vec<String> {
+    let mut commands = Vec::new();
+    for session in sessions {
+        let target = quote_shell_arg(&format!("={session}"));
+        let name = quote_shell_arg(session);
+        // The second check tolerates another client creating the same pin.
+        commands.push(format!("(tmux has-session -t {target} 2>/dev/null || tmux new-session -d -s {name} || tmux has-session -t {target})"));
+    }
+    let command = format!("{}; result=$?; printf '{SESSION_RECONCILE_STATUS_MARKER}%s\\n' \"$result\"; exit \"$result\"", if commands.is_empty() { "true".into() } else { commands.join(" && ") });
+    build_remote_command_args_with_options(
+        server,
+        server_ssh_user,
+        server_etterminal_path,
+        &command,
+    )
+}
 
 fn quote_shell_arg(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))

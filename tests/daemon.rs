@@ -90,6 +90,138 @@ fn client_health_matches_legacy_home_paths_to_absolute_mutagen_endpoints() {
 }
 
 #[test]
+fn server_daemon_restores_pinned_sessions_once_and_reports_failures() {
+    for create_succeeds in [true, false] {
+        let temporary = tempfile::tempdir().unwrap();
+        let paths = Paths::new(temporary.path().to_path_buf());
+        let store = Store::new(paths.clone());
+        store
+            .save_config(&Config {
+                role: Role::Server,
+                client: None,
+                server: Some(ServerConfig {
+                    host_label: "server".into(),
+                    default_session: "default".into(),
+                    boot_sessions: vec!["default".into(), "nightly".into(), "nightly".into()],
+                    tailscale_dns: None,
+                }),
+                session: SessionConfig { auto_attach: true },
+            })
+            .unwrap();
+        let runner = FakeRunner::default()
+            .with_response(
+                "tailscale",
+                status_args(),
+                Output {
+                    stdout: r#"{"BackendState":"Running"}"#.into(),
+                    stderr: String::new(),
+                    success: true,
+                    exit_code: Some(0),
+                },
+            )
+            .with_response(
+                "tmux",
+                list_sessions_args(),
+                Output {
+                    stdout: "default\n".into(),
+                    stderr: String::new(),
+                    success: true,
+                    exit_code: Some(0),
+                },
+            )
+            .with_response(
+                "tmux",
+                new_session_args("nightly"),
+                Output {
+                    stdout: String::new(),
+                    stderr: "cannot create".into(),
+                    success: create_succeeds,
+                    exit_code: Some(if create_succeeds { 0 } else { 1 }),
+                },
+            );
+        eternalmac::daemon::server::run_once(&paths, &store, &runner).unwrap();
+        let state = store.load_state().unwrap();
+        assert_eq!(state.healthy, create_succeeds);
+        assert_eq!(
+            state.known_sessions.contains(&"nightly".to_string()),
+            create_succeeds
+        );
+        assert_eq!(
+            runner
+                .calls
+                .borrow()
+                .iter()
+                .filter(|(program, args)| program == "tmux"
+                    && args == &vec!["new-session", "-d", "-s", "nightly"])
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn client_daemon_restores_remote_pins_and_reports_remote_failures() {
+    use eternalmac::tooling::et::build_ensure_sessions_args_with_options;
+    for remote_status in [0, 1] {
+        let temporary = tempfile::tempdir().unwrap();
+        let paths = Paths::new(temporary.path().to_path_buf());
+        let store = Store::new(paths.clone());
+        store
+            .save_config(&Config {
+                role: Role::Client,
+                server: None,
+                client: Some(ClientConfig {
+                    paired_server: "mac-mini".into(),
+                    server_ssh_user: None,
+                    server_etterminal_path: None,
+                    pinned: vec!["nightly".into()],
+                    sync_pairs: vec![],
+                }),
+                session: SessionConfig { auto_attach: true },
+            })
+            .unwrap();
+        let runner = FakeRunner::default()
+            .with_response(
+                "tailscale",
+                status_args(),
+                Output {
+                    stdout: r#"{"BackendState":"Running"}"#.into(),
+                    stderr: String::new(),
+                    success: true,
+                    exit_code: Some(0),
+                },
+            )
+            .with_response(
+                "et",
+                build_ensure_sessions_args_with_options(
+                    "mac-mini",
+                    None,
+                    None,
+                    &["nightly".into()],
+                ),
+                Output {
+                    stdout: format!("__ETERNALMAC_RECONCILE_STATUS__:{remote_status}\n"),
+                    stderr: String::new(),
+                    success: true,
+                    exit_code: Some(0),
+                },
+            );
+        eternalmac::daemon::client::run_once(&paths, &store, &runner).unwrap();
+        let state = store.load_state().unwrap();
+        assert_eq!(state.healthy, remote_status == 0);
+        assert!(state.server_reachable);
+        assert_eq!(
+            state.known_sessions,
+            if remote_status == 0 {
+                vec!["nightly"]
+            } else {
+                vec![]
+            }
+        );
+    }
+}
+
+#[test]
 fn server_run_once_refreshes_state_and_marks_daemon_healthy() {
     let tempdir = tempfile::tempdir().unwrap();
     let paths = Paths::new(tempdir.path().to_path_buf());
