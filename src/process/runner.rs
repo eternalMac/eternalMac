@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::io::{ErrorKind, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
@@ -78,6 +79,35 @@ pub fn command_failed(program: &str, args: &[String], output: &Output) -> anyhow
 #[derive(Debug, Default, Clone)]
 pub struct SystemRunner;
 
+fn prepare_command_args<'a>(
+    program: &str,
+    args: &'a [String],
+) -> Result<(Cow<'a, [String]>, Option<tempfile::TempDir>)> {
+    if Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+        != Some("et")
+        || args
+            .iter()
+            .any(|arg| arg == "--logdir" || arg.starts_with("--logdir="))
+    {
+        return Ok((Cow::Borrowed(args), None));
+    }
+    // ET exclusively creates second-resolution log filenames. Separate private
+    // directories prevent rapid or concurrent clients from aborting on collision.
+    // Keep the guard until the child (including an interactive session) finishes.
+    let logs = tempfile::Builder::new()
+        .prefix("eternalmac-et-")
+        .tempdir()
+        .context("creating temporary Eternal Terminal log directory")?;
+    let mut prepared = vec![
+        "--logdir".into(),
+        logs.path().to_string_lossy().into_owned(),
+    ];
+    prepared.extend_from_slice(args);
+    Ok((Cow::Owned(prepared), Some(logs)))
+}
+
 impl Runner for SystemRunner {
     fn run_with_timeout(
         &self,
@@ -88,10 +118,11 @@ impl Runner for SystemRunner {
         if timeout.is_zero() {
             return Err(anyhow!("command timed out before starting: {program}"));
         }
+        let (args, _logs) = prepare_command_args(program, args)?;
         let started = Instant::now();
         for candidate in candidate_program_paths(program) {
             let child = Command::new(&candidate)
-                .args(args)
+                .args(args.as_ref())
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -110,11 +141,12 @@ impl Runner for SystemRunner {
     }
 
     fn run(&self, program: &str, args: &[String]) -> Result<Output> {
+        let (args, _logs) = prepare_command_args(program, args)?;
         let candidates = candidate_program_paths(program);
         let mut last_error = None;
 
         for candidate in &candidates {
-            match Command::new(candidate).args(args).output() {
+            match Command::new(candidate).args(args.as_ref()).output() {
                 Ok(output) => {
                     return Ok(Output {
                         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -139,11 +171,12 @@ impl Runner for SystemRunner {
     }
 
     fn run_interactive(&self, program: &str, args: &[String]) -> Result<Output> {
+        let (args, _logs) = prepare_command_args(program, args)?;
         let candidates = candidate_program_paths(program);
         let mut last_error = None;
 
         for candidate in &candidates {
-            match Command::new(candidate).args(args).status() {
+            match Command::new(candidate).args(args.as_ref()).status() {
                 Ok(status) => {
                     return Ok(Output {
                         stdout: String::new(),
