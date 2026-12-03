@@ -133,10 +133,6 @@ pub fn run_once<R: Runner>(_paths: &Paths, store: &Store, runner: &R) -> Result<
         .server
         .as_ref()
         .context("server daemon requires server config")?;
-    for name in std::iter::once(&server.default_session).chain(&server.boot_sessions) {
-        crate::session::service::validate_name(name)?;
-    }
-
     let tailscale_output = run_checked(runner, "tailscale", &status_args())?;
     let tailscale_status = parse_status_json(&tailscale_output.stdout)?;
     let tailscale_ok = tailscale_status.backend_state == "Running";
@@ -150,9 +146,12 @@ pub fn run_once<R: Runner>(_paths: &Paths, store: &Store, runner: &R) -> Result<
     } else {
         return Err(command_failed("tmux", &tmux_list_args, &tmux_output.stderr));
     };
-    let mut desired_sessions = vec![server.default_session.clone()];
-    for name in &server.boot_sessions {
-        if !desired_sessions.contains(name) {
+    let mut desired_sessions = Vec::new();
+    let mut invalid_names = Vec::new();
+    for name in std::iter::once(&server.default_session).chain(&server.boot_sessions) {
+        if crate::session::service::validate_name(name).is_err() {
+            invalid_names.push(format!("{name:?}"));
+        } else if !desired_sessions.contains(name) {
             desired_sessions.push(name.clone());
         }
     }
@@ -177,7 +176,9 @@ pub fn run_once<R: Runner>(_paths: &Paths, store: &Store, runner: &R) -> Result<
         }
     }
     let default_session_present = sessions.contains(&server.default_session);
-    let healthy = tailscale_ok && desired_sessions.iter().all(|name| sessions.contains(name));
+    let healthy = tailscale_ok
+        && invalid_names.is_empty()
+        && desired_sessions.iter().all(|name| sessions.contains(name));
     let mut summary = if healthy {
         "server daemon healthy".to_string()
     } else {
@@ -185,6 +186,12 @@ pub fn run_once<R: Runner>(_paths: &Paths, store: &Store, runner: &R) -> Result<
     };
     for note in notes {
         summary.push_str(&format!("; {note}"));
+    }
+    if !invalid_names.is_empty() {
+        summary.push_str(&format!(
+            "; invalid saved session names (unpin or correct configuration): {}",
+            invalid_names.join(", ")
+        ));
     }
 
     store.save_state(&State {

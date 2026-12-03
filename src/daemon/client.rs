@@ -180,9 +180,11 @@ pub fn run_once<R: Runner>(paths: &Paths, store: &Store, runner: &R) -> Result<(
         .client
         .as_ref()
         .context("client daemon requires client config")?;
-    for name in &client.pinned {
-        crate::session::service::validate_name(name)?;
-    }
+    let (mut pinned, invalid_names): (Vec<_>, Vec<_>) = client
+        .pinned
+        .iter()
+        .cloned()
+        .partition(|name| crate::session::service::validate_name(name).is_ok());
 
     let tailscale_output = run_checked(runner, "tailscale", &status_args())?;
     let tailscale_status = parse_status_json(&tailscale_output.stdout)?;
@@ -216,7 +218,6 @@ pub fn run_once<R: Runner>(paths: &Paths, store: &Store, runner: &R) -> Result<(
     } else {
         false
     };
-    let mut pinned = client.pinned.clone();
     pinned.sort();
     pinned.dedup();
     let pins_ok = if pinned.is_empty() {
@@ -240,10 +241,21 @@ pub fn run_once<R: Runner>(paths: &Paths, store: &Store, runner: &R) -> Result<(
     } else {
         false
     };
-    let healthy = tailscale_ok && server_reachable && all_syncs_active && pins_ok;
+    let healthy =
+        tailscale_ok && server_reachable && all_syncs_active && pins_ok && invalid_names.is_empty();
     let mut summary = health_summary(tailscale_ok, server_reachable, healthy);
     if server_reachable && !pins_ok {
         summary.push_str("; pinned sessions could not be restored");
+    }
+    if !invalid_names.is_empty() {
+        summary.push_str(&format!(
+            "; invalid saved session names (unpin or correct configuration): {}",
+            invalid_names
+                .iter()
+                .map(|name| format!("{name:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
 
     store.save_state(&State {

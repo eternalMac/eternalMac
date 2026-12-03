@@ -233,6 +233,77 @@ fn client_daemon_restores_remote_pins_and_reports_remote_failures() {
 }
 
 #[test]
+fn invalid_legacy_pins_do_not_prevent_valid_sessions_or_connectivity_checks() {
+    use eternalmac::tooling::et::build_ensure_sessions_args_with_options;
+    for server_role in [true, false] {
+        let temporary = tempfile::tempdir().unwrap();
+        let paths = Paths::new(temporary.path().to_path_buf());
+        let store = Store::new(paths.clone());
+        let pins = vec!["valid".into(), "release.1".into()];
+        store
+            .save_config(&Config {
+                role: if server_role {
+                    Role::Server
+                } else {
+                    Role::Client
+                },
+                server: server_role.then(|| ServerConfig {
+                    host_label: "server".into(),
+                    default_session: "default".into(),
+                    boot_sessions: pins.clone(),
+                    tailscale_dns: None,
+                }),
+                client: (!server_role).then(|| ClientConfig {
+                    paired_server: "mac-mini".into(),
+                    server_ssh_user: None,
+                    server_etterminal_path: None,
+                    pinned: pins,
+                    sync_pairs: vec![],
+                }),
+                session: SessionConfig { auto_attach: true },
+            })
+            .unwrap();
+        let runner = FakeRunner::default()
+            .with_response(
+                "tailscale",
+                status_args(),
+                Output {
+                    stdout: r#"{"BackendState":"Running"}"#.into(),
+                    stderr: String::new(),
+                    success: true,
+                    exit_code: Some(0),
+                },
+            )
+            .with_response(
+                "et",
+                build_ensure_sessions_args_with_options("mac-mini", None, None, &["valid".into()]),
+                Output {
+                    stdout: "__ETERNALMAC_RECONCILE_STATUS__:0\n".into(),
+                    stderr: String::new(),
+                    success: true,
+                    exit_code: Some(0),
+                },
+            );
+        if server_role {
+            eternalmac::daemon::server::run_once(&paths, &store, &runner).unwrap();
+        } else {
+            eternalmac::daemon::client::run_once(&paths, &store, &runner).unwrap();
+        }
+        let state = store.load_state().unwrap();
+        assert!(state.tailscale_ok);
+        assert!(state.server_reachable);
+        assert!(!state.healthy);
+        assert!(state.known_sessions.contains(&"valid".into()));
+        assert!(state.summary.contains("release.1"));
+        assert!(!runner
+            .calls
+            .borrow()
+            .iter()
+            .any(|(_, args)| args.iter().any(|arg| arg.contains("release.1"))));
+    }
+}
+
+#[test]
 fn server_run_once_refreshes_state_and_marks_daemon_healthy() {
     let tempdir = tempfile::tempdir().unwrap();
     let paths = Paths::new(tempdir.path().to_path_buf());
