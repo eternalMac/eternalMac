@@ -194,6 +194,28 @@ Host github.com\n\
 }
 
 #[test]
+fn updating_an_older_managed_host_preserves_other_hosts_and_user_settings() {
+    let newer = render_managed_host_block("newer.ts.net", "newuser", "/tmp/new-key");
+    let older = render_managed_host_block("older.ts.net", "olduser", "/tmp/old-key");
+    let prefix = format!("# personal configuration\n{newer}\nHost *\n  ServerAliveInterval 30\n");
+    let suffix = "\nHost github.com\n  User git\n";
+    let original = format!("{prefix}{older}{suffix}");
+    let replacement = render_managed_host_block("older.ts.net", "devuser", "/tmp/replacement");
+
+    let updated = upsert_managed_host_block(&original, "older.ts.net", &replacement);
+
+    assert!(updated.starts_with(&replacement));
+    assert!(updated.contains(&prefix));
+    assert!(updated.ends_with(suffix));
+    assert!(!updated.contains("User olduser"));
+    assert_eq!(updated.matches("Host older.ts.net\n").count(), 1);
+    assert_eq!(
+        upsert_managed_host_block(&updated, "older.ts.net", &replacement),
+        updated
+    );
+}
+
+#[test]
 fn ssh_batch_login_check_uses_batch_mode_and_true_probe() {
     assert_eq!(
         batch_login_check_args("mac-mini.example.ts.net"),

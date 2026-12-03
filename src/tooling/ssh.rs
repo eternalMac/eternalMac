@@ -118,11 +118,14 @@ pub fn upsert_managed_host_block(existing: &str, server_host: &str, block: &str)
             let trailing_newline = existing[end..]
                 .strip_prefix('\n')
                 .unwrap_or(&existing[end..]);
-            let suffix = trailing_newline.trim_start_matches('\n');
-            return if suffix.is_empty() {
+            // Keep the managed block first (OpenSSH uses the first value found),
+            // but retain both sides of the old block, including other hosts.
+            let remainder = format!("{}{}", &existing[..start], trailing_newline);
+            let remainder = remainder.trim_start_matches('\n');
+            return if remainder.is_empty() {
                 block.to_string()
             } else {
-                format!("{block}\n{suffix}")
+                format!("{block}\n{remainder}")
             };
         }
     }
