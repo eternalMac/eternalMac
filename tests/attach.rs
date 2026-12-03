@@ -103,15 +103,29 @@ fn save_client_config_with_connection(
 fn attach_args_target_named_tmux_session() {
     assert_eq!(
         build_attach_args("mac-mini", "default"),
-        vec!["mac-mini", "-c", "tmux attach -t 'default'"]
+        vec!["mac-mini", "-c", "tmux attach -t '=default'"]
     );
+}
+
+#[test]
+fn attach_rejects_invalid_explicit_session_names() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let store = Store::new(Paths::new(tempdir.path().to_path_buf()));
+    save_client_config(&store, "mac-mini");
+    let runner = FakeRunner::success();
+    for name in ["", " ", "a.b", "a:b", "a\nb"] {
+        assert!(run_with(&store, &runner, Some(name), None).is_err());
+        assert!(run_with(&store, &runner, None, Some(name)).is_err());
+    }
+    assert!(runner.calls.borrow().is_empty());
+    assert!(runner.interactive_calls.borrow().is_empty());
 }
 
 #[test]
 fn attach_args_quote_session_names_with_spaces() {
     assert_eq!(
         build_attach_args("mac-mini", "pair programming"),
-        vec!["mac-mini", "-c", "tmux attach -t 'pair programming'"]
+        vec!["mac-mini", "-c", "tmux attach -t '=pair programming'"]
     );
 }
 
@@ -119,7 +133,7 @@ fn attach_args_quote_session_names_with_spaces() {
 fn attach_args_escape_single_quotes_in_session_names() {
     assert_eq!(
         build_attach_args("mac-mini", "dev's session"),
-        vec!["mac-mini", "-c", "tmux attach -t 'dev'\\''s session'"]
+        vec!["mac-mini", "-c", "tmux attach -t '=dev'\\''s session'"]
     );
 }
 
@@ -134,7 +148,7 @@ fn attach_args_neutralize_command_injection_in_session_names() {
         vec![
             "mac-mini",
             "-c",
-            "tmux attach -t 'default'\\''; rm -rf ~ #'",
+            "tmux attach -t '=default'\\''; rm -rf ~ #'",
         ]
     );
     // The dangerous fragment must never appear outside the quoted literal.
@@ -170,7 +184,7 @@ fn attach_args_include_terminal_path_when_known() {
             "--terminal-path",
             "/opt/homebrew/bin/etterminal",
             "-c",
-            "tmux attach -t 'default'",
+            "tmux attach -t '=default'",
         ]
     );
 }

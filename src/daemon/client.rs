@@ -162,6 +162,9 @@ pub fn run_once<R: Runner>(_paths: &Paths, store: &Store, runner: &R) -> Result<
         .client
         .as_ref()
         .context("client daemon requires client config")?;
+    for name in &client.pinned {
+        crate::session::service::validate_name(name)?;
+    }
 
     let tailscale_output = run_checked(runner, "tailscale", &status_args())?;
     let tailscale_status = parse_status_json(&tailscale_output.stdout)?;

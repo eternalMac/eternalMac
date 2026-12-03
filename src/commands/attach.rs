@@ -45,6 +45,9 @@ pub fn run_with<R: Runner>(
             "attach accepts either an existing session or --new, not both"
         ));
     }
+    if let Some(name) = session.or(new_session) {
+        crate::session::service::validate_name(name)?;
+    }
 
     let config = store
         .load_config()

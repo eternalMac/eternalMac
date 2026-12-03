@@ -132,6 +132,9 @@ pub fn run_once<R: Runner>(_paths: &Paths, store: &Store, runner: &R) -> Result<
         .server
         .as_ref()
         .context("server daemon requires server config")?;
+    for name in std::iter::once(&server.default_session).chain(&server.boot_sessions) {
+        crate::session::service::validate_name(name)?;
+    }
 
     let tailscale_output = run_checked(runner, "tailscale", &status_args())?;
     let tailscale_status = parse_status_json(&tailscale_output.stdout)?;

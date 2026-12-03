@@ -24,3 +24,5 @@ eternalMac session unpin build-watch
 
 Use descriptive names for long-running work: `agent-night-shift`, `api-refactor`, `release-build`, or `openclaw-watch`.
 
+Session names cannot contain dots, colons, control characters, or leading/trailing whitespace. Attach uses the exact name, so `build` will not select `build-watch`.
+

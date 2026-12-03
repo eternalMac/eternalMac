@@ -39,7 +39,7 @@ pub fn build_attach_args_with_options(
         server,
         server_ssh_user,
         server_etterminal_path,
-        &format!("tmux attach -t {}", quote_shell_arg(session)),
+        &format!("tmux attach -t {}", quote_shell_arg(&format!("={session}"))),
     )
 }
 

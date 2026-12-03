@@ -95,6 +95,7 @@ pub fn list_with<R: Runner>(store: &Store, runner: &R) -> Result<Vec<String>> {
 }
 
 pub fn create_with<R: Runner>(store: &Store, runner: &R, name: &str) -> Result<()> {
+    service::validate_name(name)?;
     let config = store
         .load_config()
         .context("loading config for session create")?;
@@ -116,6 +117,7 @@ pub fn create_with<R: Runner>(store: &Store, runner: &R, name: &str) -> Result<(
 }
 
 pub fn pin_session_with(store: &Store, name: &str) -> Result<Vec<String>> {
+    service::validate_name(name)?;
     let mut config = store
         .load_config()
         .context("loading config for session pin")?;

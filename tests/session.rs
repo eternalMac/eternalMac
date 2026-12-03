@@ -117,6 +117,32 @@ fn pin_adds_missing_session() {
 }
 
 #[test]
+fn invalid_session_names_are_rejected_before_commands_or_config_changes() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tempdir.path().to_path_buf());
+    let store = Store::new(paths.clone());
+    save_config(&store, Some(vec!["default".into()]), None);
+    let before = std::fs::read(&paths.config_file).unwrap();
+    let runner = FakeRunner::success("");
+
+    for name in [
+        "",
+        " ",
+        " leading",
+        "trailing ",
+        "a.b",
+        "a:b",
+        "a\nb",
+        "a\0b",
+    ] {
+        assert!(create_with(&store, &runner, name).is_err(), "{name:?}");
+        assert!(pin_session_with(&store, name).is_err(), "{name:?}");
+    }
+    assert!(runner.calls.borrow().is_empty());
+    assert_eq!(std::fs::read(&paths.config_file).unwrap(), before);
+}
+
+#[test]
 fn pin_deduplicates_existing_session() {
     let pinned = pin(vec!["default".into()], "default");
     assert_eq!(pinned, vec!["default"]);
