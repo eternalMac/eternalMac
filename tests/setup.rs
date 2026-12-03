@@ -1241,6 +1241,13 @@ fn client_setup_skips_mutagen_create_when_matching_sync_already_exists() {
             success: true,
             exit_code: Some(0),
         },
+    }, Stub {
+        program: "mutagen".into(),
+        args: eternalmac::tooling::mutagen::configuration_args("sync_123"),
+        output: Output {
+            stdout: r#"[{"identifier":"sync_123","mode":"two-way-resolved","ignore":{}}]"#.into(),
+            stderr: String::new(), success: true, exit_code: Some(0),
+        },
     }]);
 
     let summary = apply_client_setup(

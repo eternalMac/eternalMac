@@ -1,4 +1,57 @@
+use anyhow::{bail, Context, Result};
+use serde::Deserialize;
+
+use crate::process::runner::{command_failed, Runner};
+
 pub const SYNC_MODE_TWO_WAY_RESOLVED: &str = "two-way-resolved";
+
+pub fn configuration_args(identifier: &str) -> Vec<String> {
+    vec![
+        "sync".into(),
+        "list".into(),
+        "--template".into(),
+        "{{ json . }}".into(),
+        identifier.into(),
+    ]
+}
+
+pub fn verify_live_configuration<R: Runner>(
+    runner: &R,
+    identifier: &str,
+    mode: &str,
+    ignore_paths: &[String],
+) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Ignore {
+        #[serde(default)]
+        paths: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    struct Configuration {
+        identifier: String,
+        mode: String,
+        ignore: Ignore,
+    }
+    let args = configuration_args(identifier);
+    let output = runner.run("mutagen", &args)?;
+    if !output.success {
+        return Err(command_failed("mutagen", &args, &output));
+    }
+    let sessions: Vec<Configuration> =
+        serde_json::from_str(&output.stdout).context("reading live Mutagen configuration")?;
+    let [session] = sessions.as_slice() else {
+        bail!("Mutagen session `{identifier}` could not be uniquely verified");
+    };
+    // Mutagen prepends global defaults before the CLI's ordered ignore rules.
+    // A later negation must not silently undo the requested exclusions.
+    if session.identifier != identifier
+        || session.mode != mode
+        || !session.ignore.paths.ends_with(ignore_paths)
+    {
+        bail!("Mutagen session `{identifier}` has different live mode or exclusions; resolve the mismatch before reusing it");
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedSession {

@@ -13,6 +13,7 @@ use eternalmac::tooling::mutagen::{
 struct FakeRunner {
     calls: RefCell<Vec<(String, Vec<String>)>>,
     output: Output,
+    configuration_json: Option<String>,
 }
 
 impl FakeRunner {
@@ -25,6 +26,7 @@ impl FakeRunner {
                 success: true,
                 exit_code: Some(0),
             },
+            configuration_json: None,
         }
     }
 
@@ -37,7 +39,13 @@ impl FakeRunner {
                 success: false,
                 exit_code: Some(1),
             },
+            configuration_json: None,
         }
+    }
+
+    fn with_configuration(mut self, json: &str) -> Self {
+        self.configuration_json = Some(json.into());
+        self
     }
 }
 
@@ -46,7 +54,13 @@ impl Runner for FakeRunner {
         self.calls
             .borrow_mut()
             .push((program.to_string(), args.to_vec()));
-        Ok(self.output.clone())
+        let mut output = self.output.clone();
+        if args.iter().any(|arg| arg == "--template") {
+            if let Some(json) = &self.configuration_json {
+                output.stdout = json.clone();
+            }
+        }
+        Ok(output)
     }
 }
 
@@ -475,7 +489,9 @@ fn repeating_sync_add_reuses_live_session_and_retains_dotsync_metadata() {
     let tempdir = tempfile::tempdir().unwrap();
     let store = Store::new(Paths::new(tempdir.path().to_path_buf()));
     save_client_config(&store, vec![existing_dotsync_pair()]);
-    let runner = FakeRunner::success(EXISTING_DOTSYNC);
+    let runner = FakeRunner::success(EXISTING_DOTSYNC).with_configuration(
+        r#"[{"identifier":"sync_one","mode":"two-way-resolved","ignore":{"paths":["auth.json"]}}]"#,
+    );
     let pair = add_with_ignores(
         &store,
         &runner,
@@ -487,10 +503,11 @@ fn repeating_sync_add_reuses_live_session_and_retains_dotsync_metadata() {
     .unwrap();
     assert_eq!(pair.kind.as_deref(), Some("dotsync"));
     assert_eq!(pair.label.as_deref(), Some("Codex"));
-    assert_eq!(
-        runner.calls.borrow().as_slice(),
-        &[("mutagen".into(), vec!["sync".into(), "list".into()])]
-    );
+    assert!(!runner
+        .calls
+        .borrow()
+        .iter()
+        .any(|(_, args)| args.get(1).map(String::as_str) == Some("create")));
     assert_eq!(list_with(&store).unwrap().len(), 1);
 }
 
@@ -641,4 +658,27 @@ fn mutagen_listing_retains_unnamed_sessions_for_endpoint_conflict_checks() {
     assert_eq!(sessions.len(), 2);
     assert_eq!(sessions[1].identifier.as_deref(), Some("sync_unnamed"));
     assert_eq!(sessions[1].alpha_url.as_deref(), Some("/other"));
+}
+
+#[test]
+fn reuse_requires_live_mode_and_ordered_ignore_rules() {
+    use eternalmac::tooling::mutagen::verify_live_configuration;
+    for (mode, rules, accepted) in [
+        ("two-way-resolved", vec!["global-cache", "auth.json"], true),
+        ("two-way-resolved", vec![], false),
+        ("two-way-resolved", vec!["auth.json", "!auth.json"], false),
+        ("one-way-replica", vec!["auth.json"], false),
+    ] {
+        let fixture =
+            serde_json::json!([{"identifier":"sync_one","mode":mode,"ignore":{"paths":rules}}])
+                .to_string();
+        let runner = FakeRunner::success(&fixture);
+        let result = verify_live_configuration(
+            &runner,
+            "sync_one",
+            "two-way-resolved",
+            &["auth.json".into()],
+        );
+        assert_eq!(result.is_ok(), accepted, "{fixture}");
+    }
 }

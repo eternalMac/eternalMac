@@ -5,7 +5,9 @@ use crate::config::store::Store;
 use crate::model::config::{ClientConfig, SyncPairConfig};
 use crate::process::runner::{command_failed, Output, Runner};
 use crate::sync::service::{build_pair, normalize_local_path};
-use crate::tooling::mutagen::{build_create_args_with_ignores, list_args, parse_list_output};
+use crate::tooling::mutagen::{
+    build_create_args_with_ignores, list_args, parse_list_output, verify_live_configuration,
+};
 use crate::tooling::ssh::build_sync_destination;
 
 fn run_checked<R: Runner>(runner: &R, program: &str, args: &[String]) -> Result<Output> {
@@ -157,6 +159,15 @@ pub fn add_with_ignores<R: Runner>(
         if existing_index.is_none() {
             return Err(anyhow!("Mutagen session `{name}` already exists outside this configuration; choose a different name to avoid changing an unmanaged sync"));
         }
+        verify_live_configuration(
+            runner,
+            existing
+                .identifier
+                .as_deref()
+                .context("existing Mutagen session has no identifier")?,
+            &sync_pair.mode,
+            &sync_pair.ignore_paths,
+        )?;
         if let Some(index) = existing_index {
             client.sync_pairs[index] = sync_pair.clone();
             store

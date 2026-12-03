@@ -17,7 +17,7 @@ use crate::tooling::brew::{install_cask_args, install_formula_args, tap_args};
 use crate::tooling::dependencies::{build_dependency_plan, inspect_installed, MUTAGEN_TAP};
 use crate::tooling::mutagen::{
     build_create_args_with_ignores, list_args as mutagen_list_args, parse_list_output,
-    ListedSession, SYNC_MODE_TWO_WAY_RESOLVED,
+    verify_live_configuration, ListedSession, SYNC_MODE_TWO_WAY_RESOLVED,
 };
 use crate::tooling::ssh::{
     batch_login_check_args, etterminal_path_probe_args, interactive_authorize_key_args,
@@ -606,6 +606,23 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
         .iter()
         .map(|root| has_matching_existing_sync(&existing_syncs, root))
         .collect::<Result<Vec<_>>>()?;
+    for (root, reuse) in input.sync_roots.iter().zip(&reusable) {
+        if *reuse {
+            let existing = existing_syncs
+                .iter()
+                .find(|session| session.name == root.name)
+                .context("matching Mutagen session disappeared from snapshot")?;
+            verify_live_configuration(
+                runner,
+                existing
+                    .identifier
+                    .as_deref()
+                    .context("existing Mutagen session has no identifier")?,
+                SYNC_MODE_TWO_WAY_RESOLVED,
+                &root.ignore_paths,
+            )?;
+        }
+    }
 
     let sync_pairs = input
         .sync_roots
