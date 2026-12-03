@@ -102,7 +102,7 @@ const PING_NO_REPLIES_EXIT_CODE: i32 = 2;
 fn server_alive_issue<R: Runner>(runner: &R, paired_server: &str) -> String {
     match runner.run("ping", &alive_check_args(paired_server)) {
         Ok(output) if output.success => format!(
-            "server alive: yes ({paired_server} responds to ping; the Eternal Terminal service may be down on the server — try `brew services restart et` there)"
+            "server alive: yes ({paired_server} responds to ping; the Eternal Terminal service may be down on the server — try `sudo brew services restart et` there)"
         ),
         Ok(output) if output.exit_code == Some(PING_NO_REPLIES_EXIT_CODE) => format!(
             "server alive: no ({paired_server} did not respond to ping; the server may be offline or asleep)"

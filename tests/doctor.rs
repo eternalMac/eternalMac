@@ -128,7 +128,7 @@ fn doctor_reports_server_alive_when_host_pings_but_et_is_unreachable() {
         .iter()
         .find(|issue| issue.starts_with("server alive: yes"))
         .expect("expected a `server alive: yes` line");
-    assert!(alive_line.contains("brew services restart et"));
+    assert!(alive_line.contains("sudo brew services restart et"));
 }
 
 #[test]
