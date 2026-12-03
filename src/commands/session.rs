@@ -7,8 +7,9 @@ use crate::process::runner::{command_failed, Output, Runner};
 use crate::session::service;
 use crate::tooling::et::{
     build_list_sessions_args_with_options as build_remote_list_sessions_args,
-    build_new_session_args_with_options as build_remote_new_session_args,
-    SESSION_LIST_BEGIN_MARKER, SESSION_LIST_END_MARKER, SESSION_LIST_STATUS_MARKER,
+    build_new_session_args_with_options as build_remote_new_session_args, require_remote_success,
+    SESSION_CREATE_STATUS_MARKER, SESSION_LIST_BEGIN_MARKER, SESSION_LIST_END_MARKER,
+    SESSION_LIST_STATUS_MARKER,
 };
 use crate::tooling::tmux::{list_sessions_args, new_session_args, parse_sessions};
 
@@ -147,11 +148,20 @@ pub fn create_with<R: Runner>(store: &Store, runner: &R, name: &str) -> Result<(
             server,
             server_ssh_user,
             server_etterminal_path,
-        } => run_checked(
-            runner,
-            "et",
-            &build_remote_new_session_args(server, server_ssh_user, server_etterminal_path, name),
-        )?,
+        } => {
+            let output = run_checked(
+                runner,
+                "et",
+                &build_remote_new_session_args(
+                    server,
+                    server_ssh_user,
+                    server_etterminal_path,
+                    name,
+                ),
+            )?;
+            require_remote_success(&output.stdout, SESSION_CREATE_STATUS_MARKER)?;
+            output
+        }
     };
 
     Ok(())

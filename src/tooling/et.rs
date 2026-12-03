@@ -2,6 +2,20 @@ pub const SESSION_LIST_BEGIN_MARKER: &str = "__ETERNALMAC_SESSIONS_BEGIN__";
 pub const SESSION_LIST_END_MARKER: &str = "__ETERNALMAC_SESSIONS_END__";
 pub const SESSION_LIST_STATUS_MARKER: &str = "__ETERNALMAC_SESSIONS_STATUS__:";
 pub const SESSION_RECONCILE_STATUS_MARKER: &str = "__ETERNALMAC_RECONCILE_STATUS__:";
+pub const SESSION_CREATE_STATUS_MARKER: &str = "__ETERNALMAC_CREATE_STATUS__:";
+pub const REACHABILITY_PROBE_COMMAND: &str = "printf '__ETERNALMAC_PROBE_STATUS__:0\\n'";
+pub const REACHABILITY_STATUS_MARKER: &str = "__ETERNALMAC_PROBE_STATUS__:";
+
+pub fn require_remote_success(stdout: &str, marker: &str) -> Result<()> {
+    let statuses = stdout
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix(marker))
+        .collect::<Vec<_>>();
+    if statuses != ["0"] {
+        bail!("remote command did not acknowledge success (missing, failed, or ambiguous result)");
+    }
+    Ok(())
+}
 
 pub fn build_ensure_sessions_args_with_options(
     server: &str,
@@ -105,6 +119,7 @@ pub fn build_new_session_args_with_options(
         server,
         server_ssh_user,
         server_etterminal_path,
-        &format!("tmux new-session -d -s {}", quote_shell_arg(session)),
+        &format!("tmux new-session -d -s {}; result=$?; printf '{SESSION_CREATE_STATUS_MARKER}%s\\n' \"$result\"; exit \"$result\"", quote_shell_arg(session)),
     )
 }
+use anyhow::{bail, Result};

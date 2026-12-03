@@ -242,6 +242,24 @@ fn remote_session_names_can_equal_frame_markers() {
 }
 
 #[test]
+fn remote_session_creation_requires_an_explicit_success_acknowledgement() {
+    let temporary = tempfile::tempdir().unwrap();
+    let store = Store::new(Paths::new(temporary.path().to_path_buf()));
+    save_config(&store, None, Some(vec![]));
+    for stdout in [
+        "",
+        "connection failed",
+        "__ETERNALMAC_CREATE_STATUS__:1\n",
+        "__ETERNALMAC_CREATE_STATUS__:0\n__ETERNALMAC_CREATE_STATUS__:0\n",
+    ] {
+        assert!(
+            create_with(&store, &FakeRunner::success(stdout), "new").is_err(),
+            "{stdout:?}"
+        );
+    }
+}
+
+#[test]
 fn remote_session_list_command_preserves_tmux_failure_status() {
     let args = eternalmac::tooling::et::build_list_sessions_args("unused");
     let script = format!("tmux() {{ return 23; }}; {}", &args[1]);
@@ -335,7 +353,7 @@ fn session_create_uses_et_against_paired_server_when_client_config_exists() {
     let paths = Paths::new(tempdir.path().to_path_buf());
     let store = Store::new(paths);
     save_config(&store, None, Some(vec![]));
-    let runner = FakeRunner::success("");
+    let runner = FakeRunner::success("__ETERNALMAC_CREATE_STATUS__:0\n");
 
     create_with(&store, &runner, "demo").unwrap();
 
@@ -344,7 +362,7 @@ fn session_create_uses_et_against_paired_server_when_client_config_exists() {
         calls.as_slice(),
         &[(
             "et".into(),
-            build_remote_command_args("mac-mini", "tmux new-session -d -s 'demo'")
+            build_remote_command_args("mac-mini", "tmux new-session -d -s 'demo'; result=$?; printf '__ETERNALMAC_CREATE_STATUS__:%s\\n' \"$result\"; exit \"$result\"")
         )]
     );
 }
@@ -360,7 +378,7 @@ fn session_create_uses_persisted_terminal_path() {
         "devuser",
         "/opt/homebrew/bin/etterminal",
     );
-    let runner = FakeRunner::success("");
+    let runner = FakeRunner::success("__ETERNALMAC_CREATE_STATUS__:0\n");
 
     create_with(&store, &runner, "demo").unwrap();
 
@@ -373,7 +391,7 @@ fn session_create_uses_persisted_terminal_path() {
                 "mac-mini",
                 Some("devuser"),
                 Some("/opt/homebrew/bin/etterminal"),
-                "tmux new-session -d -s 'demo'"
+                "tmux new-session -d -s 'demo'; result=$?; printf '__ETERNALMAC_CREATE_STATUS__:%s\\n' \"$result\"; exit \"$result\""
             )
         )]
     );

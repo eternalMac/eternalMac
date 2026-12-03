@@ -53,7 +53,15 @@ impl Runner for FakeRunner {
         }
 
         Ok(Output {
-            stdout: String::new(),
+            stdout: if program == "et"
+                && args
+                    .iter()
+                    .any(|arg| arg == eternalmac::tooling::et::REACHABILITY_PROBE_COMMAND)
+            {
+                "__ETERNALMAC_PROBE_STATUS__:0\n".into()
+            } else {
+                String::new()
+            },
             stderr: String::new(),
             success: true,
             exit_code: Some(0),
@@ -304,6 +312,58 @@ fn invalid_legacy_pins_do_not_prevent_valid_sessions_or_connectivity_checks() {
 }
 
 #[test]
+fn et_zero_exit_without_acknowledgement_is_not_a_reachable_server() {
+    let temporary = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temporary.path().to_path_buf());
+    let store = Store::new(paths.clone());
+    store
+        .save_config(&Config {
+            role: Role::Client,
+            server: None,
+            client: Some(ClientConfig {
+                paired_server: "mac-mini".into(),
+                server_ssh_user: None,
+                server_etterminal_path: None,
+                pinned: vec![],
+                sync_pairs: vec![],
+            }),
+            session: SessionConfig { auto_attach: true },
+        })
+        .unwrap();
+    let runner = FakeRunner::default()
+        .with_response(
+            "tailscale",
+            status_args(),
+            Output {
+                stdout: r#"{"BackendState":"Running"}"#.into(),
+                stderr: String::new(),
+                success: true,
+                exit_code: Some(0),
+            },
+        )
+        .with_response(
+            "et",
+            build_remote_command_args_with_options(
+                "mac-mini",
+                None,
+                None,
+                eternalmac::tooling::et::REACHABILITY_PROBE_COMMAND,
+            ),
+            Output {
+                stdout: String::new(),
+                stderr: String::new(),
+                success: true,
+                exit_code: Some(0),
+            },
+        );
+    eternalmac::daemon::client::run_once(&paths, &store, &runner).unwrap();
+    let state = store.load_state().unwrap();
+    assert!(!state.server_reachable);
+    assert!(!state.healthy);
+    assert!(state.tailscale_ok);
+}
+
+#[test]
 fn server_run_once_refreshes_state_and_marks_daemon_healthy() {
     let tempdir = tempfile::tempdir().unwrap();
     let paths = Paths::new(tempdir.path().to_path_buf());
@@ -467,7 +527,7 @@ fn client_run_once_marks_server_unreachable_when_et_probe_fails() {
         "mac-mini.example.ts.net",
         Some("devuser"),
         Some("/opt/homebrew/bin/etterminal"),
-        "true",
+        eternalmac::tooling::et::REACHABILITY_PROBE_COMMAND,
     );
     let runner = FakeRunner::default()
         .with_response(

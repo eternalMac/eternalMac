@@ -3,7 +3,10 @@ use anyhow::{anyhow, Context, Result};
 use crate::app::context::AppContext;
 use crate::config::store::Store;
 use crate::process::runner::{command_failed, Output, Runner};
-use crate::tooling::et::{build_attach_args_with_options, build_new_session_args_with_options};
+use crate::tooling::et::{
+    build_attach_args_with_options, build_new_session_args_with_options, require_remote_success,
+    SESSION_CREATE_STATUS_MARKER,
+};
 
 const DEFAULT_SESSION: &str = "default";
 
@@ -65,7 +68,8 @@ pub fn run_with<R: Runner>(
                 client.server_etterminal_path.as_deref(),
                 &session,
             );
-            run_checked(runner, "et", &args, false)?;
+            let output = run_checked(runner, "et", &args, false)?;
+            require_remote_success(&output.stdout, SESSION_CREATE_STATUS_MARKER)?;
             session
         }
         None => resolve_session_name(session),

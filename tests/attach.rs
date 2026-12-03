@@ -172,7 +172,7 @@ fn new_session_args_neutralize_substitution_in_session_names() {
         args,
         vec![
             "--command",
-            "tmux new-session -d -s '$(touch pwned)`id`'",
+            "tmux new-session -d -s '$(touch pwned)`id`'; result=$?; printf '__ETERNALMAC_CREATE_STATUS__:%s\\n' \"$result\"; exit \"$result\"",
             "mac-mini",
         ]
     );
@@ -278,7 +278,8 @@ fn attach_new_creates_session_then_attaches_to_it() {
         Some("devuser"),
         Some("/opt/homebrew/bin/etterminal"),
     );
-    let runner = FakeRunner::success();
+    let mut runner = FakeRunner::success();
+    runner.output.stdout = "__ETERNALMAC_CREATE_STATUS__:0\n".into();
 
     run_with(&store, &runner, None, Some("feature")).unwrap();
 
@@ -322,6 +323,16 @@ fn attach_new_does_not_attach_when_session_creation_fails() {
 
     assert!(message.contains("command failed: et"));
     assert!(message.contains("stderr: duplicate session"));
+    assert!(runner.interactive_calls.borrow().is_empty());
+}
+
+#[test]
+fn attach_new_does_not_attach_when_et_exits_zero_without_remote_success() {
+    let temporary = tempfile::tempdir().unwrap();
+    let store = Store::new(Paths::new(temporary.path().to_path_buf()));
+    save_client_config(&store, "mac-mini");
+    let runner = FakeRunner::success();
+    assert!(run_with(&store, &runner, None, Some("existing")).is_err());
     assert!(runner.interactive_calls.borrow().is_empty());
 }
 

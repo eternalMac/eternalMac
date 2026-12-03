@@ -11,6 +11,7 @@ use crate::process::runner::{command_failed, DeadlineRunner, Output, Runner};
 use crate::sync::service::normalize_local_path;
 use crate::tooling::et::{
     build_ensure_sessions_args_with_options, build_remote_command_args_with_options,
+    require_remote_success, REACHABILITY_PROBE_COMMAND, REACHABILITY_STATUS_MARKER,
     SESSION_RECONCILE_STATUS_MARKER,
 };
 use crate::tooling::mutagen::{list_args, parse_list_output, ListedSession};
@@ -213,9 +214,10 @@ pub fn run_once<R: Runner>(paths: &Paths, store: &Store, runner: &R) -> Result<(
             &client.paired_server,
             client.server_ssh_user.as_deref(),
             client.server_etterminal_path.as_deref(),
-            "true",
+            REACHABILITY_PROBE_COMMAND,
         );
-        runner.run("et", &args)?.success
+        let output = runner.run("et", &args)?;
+        output.success && require_remote_success(&output.stdout, REACHABILITY_STATUS_MARKER).is_ok()
     } else {
         false
     };
