@@ -40,12 +40,15 @@ pub fn build_remote_command_args_with_options(
     command: &str,
 ) -> Vec<String> {
     // ET reads the managed SSH config for the server user; keep the host argument stable.
-    let mut args = vec![server.to_string()];
+    let mut args = Vec::new();
     if let Some(path) = server_etterminal_path.filter(|path| !path.trim().is_empty()) {
         args.push("--terminal-path".into());
-        args.push(path.trim().to_string());
+        // ET inserts this option directly into its remote SSH shell command.
+        args.push(quote_shell_arg(path));
     }
-    args.extend(["-c".into(), command.to_string()]);
+    // ET 7 treats arguments after the host as command words and gives -c its
+    // OpenSSH meaning. This ordering and long option also work with ET 6.
+    args.extend(["--command".into(), command.to_string(), server.to_string()]);
     args
 }
 

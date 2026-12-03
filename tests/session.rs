@@ -221,7 +221,7 @@ fn remote_session_names_can_equal_frame_markers() {
 #[test]
 fn remote_session_list_command_preserves_tmux_failure_status() {
     let args = eternalmac::tooling::et::build_list_sessions_args("unused");
-    let script = format!("tmux() {{ return 23; }}; {}", args.last().unwrap());
+    let script = format!("tmux() {{ return 23; }}; {}", &args[1]);
     let output = std::process::Command::new("/bin/sh")
         .args(["-c", &script])
         .output()

@@ -103,7 +103,7 @@ fn save_client_config_with_connection(
 fn attach_args_target_named_tmux_session() {
     assert_eq!(
         build_attach_args("mac-mini", "default"),
-        vec!["mac-mini", "-c", "tmux attach -t '=default'"]
+        vec!["--command", "tmux attach -t '=default'", "mac-mini"]
     );
 }
 
@@ -125,7 +125,11 @@ fn attach_rejects_invalid_explicit_session_names() {
 fn attach_args_quote_session_names_with_spaces() {
     assert_eq!(
         build_attach_args("mac-mini", "pair programming"),
-        vec!["mac-mini", "-c", "tmux attach -t '=pair programming'"]
+        vec![
+            "--command",
+            "tmux attach -t '=pair programming'",
+            "mac-mini"
+        ]
     );
 }
 
@@ -133,7 +137,11 @@ fn attach_args_quote_session_names_with_spaces() {
 fn attach_args_escape_single_quotes_in_session_names() {
     assert_eq!(
         build_attach_args("mac-mini", "dev's session"),
-        vec!["mac-mini", "-c", "tmux attach -t '=dev'\\''s session'"]
+        vec![
+            "--command",
+            "tmux attach -t '=dev'\\''s session'",
+            "mac-mini"
+        ]
     );
 }
 
@@ -146,13 +154,13 @@ fn attach_args_neutralize_command_injection_in_session_names() {
     assert_eq!(
         args,
         vec![
-            "mac-mini",
-            "-c",
+            "--command",
             "tmux attach -t '=default'\\''; rm -rf ~ #'",
+            "mac-mini",
         ]
     );
     // The dangerous fragment must never appear outside the quoted literal.
-    assert!(!args[2].contains("default'; rm"));
+    assert!(!args[1].contains("default'; rm"));
 }
 
 #[test]
@@ -163,9 +171,9 @@ fn new_session_args_neutralize_substitution_in_session_names() {
     assert_eq!(
         args,
         vec![
-            "mac-mini",
-            "-c",
+            "--command",
             "tmux new-session -d -s '$(touch pwned)`id`'",
+            "mac-mini",
         ]
     );
 }
@@ -180,13 +188,29 @@ fn attach_args_include_terminal_path_when_known() {
             "default"
         ),
         vec![
-            "mac-mini",
             "--terminal-path",
-            "/opt/homebrew/bin/etterminal",
-            "-c",
+            "'/opt/homebrew/bin/etterminal'",
+            "--command",
             "tmux attach -t '=default'",
+            "mac-mini",
         ]
     );
+}
+
+#[test]
+fn terminal_path_survives_ets_remote_shell_boundary() {
+    let path = "/some directory/dev's $(literal) etterminal ";
+    let args = build_attach_args_with_options("mac-mini", None, Some(path), "default");
+    assert_eq!(args[0], "--terminal-path");
+    assert_eq!(args[2], "--command");
+    assert_eq!(args.last().unwrap(), "mac-mini");
+    let script = format!("set -- {}; printf '%s' \"$1\"", args[1]);
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-c", &script])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), path);
 }
 
 #[test]
