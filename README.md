@@ -82,7 +82,7 @@ https://eternalmac.dev/docs
 Project sync uses Mutagen:
 
 ```bash
-eternalMac sync add project --local ~/project --remote ~/project
+eternalMac sync add project --local ~/project --remote '~/project'
 ```
 
 If a specific project needs exclusions, pass Mutagen ignore patterns:
@@ -90,7 +90,7 @@ If a specific project needs exclusions, pass Mutagen ignore patterns:
 ```bash
 eternalMac sync add project \
   --local ~/project \
-  --remote ~/project \
+  --remote '~/project' \
   --ignore .env \
   --ignore "secrets/"
 ```
