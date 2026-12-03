@@ -86,8 +86,12 @@ fn parse_marked_remote_sessions(stdout: &str) -> Result<Vec<String>> {
                         .parse::<i32>()
                         .context("invalid remote tmux exit status")?,
                 );
+            } else if let Some(name) = line.strip_prefix("session:") {
+                sessions.push(name.to_string());
             } else {
-                sessions.push(line.to_string());
+                return Err(anyhow!(
+                    "remote session list returned an unexpected data row"
+                ));
             }
         }
     }

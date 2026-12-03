@@ -77,7 +77,7 @@ pub fn build_list_sessions_args_with_options(
     server_etterminal_path: Option<&str>,
 ) -> Vec<String> {
     let command = format!(
-        "printf '{}\\n'; tmux list-sessions -F '#S'; result=$?; printf '{}%s\\n' \"$result\"; printf '{}\\n'; exit \"$result\"",
+        "printf '{}\\n'; tmux list-sessions -F 'session:#S'; result=$?; printf '{}%s\\n' \"$result\"; printf '{}\\n'; exit \"$result\"",
         SESSION_LIST_BEGIN_MARKER, SESSION_LIST_STATUS_MARKER, SESSION_LIST_END_MARKER
     );
     build_remote_command_args_with_options(
