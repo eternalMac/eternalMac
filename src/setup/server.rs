@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 
 use crate::app::paths::Paths;
 use crate::config::store::Store;
@@ -208,6 +208,10 @@ pub fn apply_server_setup<R: Runner>(
     runner: &R,
     host_label: String,
 ) -> Result<ServerSetupSummary> {
+    let previous = store
+        .load_optional_config()
+        .context("reading existing config snapshot before setup")?
+        .filter(|config| matches!(config.role, Role::Server));
     let tap_args = tap_args(MUTAGEN_TAP);
     run_checked(runner, "brew", &tap_args)?;
 
@@ -230,18 +234,28 @@ pub fn apply_server_setup<R: Runner>(
     start_et_service(runner)?;
     verify_et_server(runner)?;
 
-    let default_session = "default".to_string();
+    let previous_server = previous.as_ref().and_then(|config| config.server.as_ref());
+    let default_session = previous_server
+        .map(|server| server.default_session.clone())
+        .unwrap_or_else(|| "default".into());
+    crate::session::service::validate_name(&default_session)?;
 
     let config = Config {
         role: Role::Server,
         server: Some(ServerConfig {
-            host_label,
+            host_label: previous_server
+                .map(|server| server.host_label.clone())
+                .unwrap_or(host_label),
             default_session: default_session.clone(),
-            boot_sessions: vec![default_session.clone()],
+            boot_sessions: previous_server
+                .map(|server| server.boot_sessions.clone())
+                .unwrap_or_else(|| vec![default_session.clone()]),
             tailscale_dns: Some(dns_name.clone()),
         }),
         client: None,
-        session: SessionConfig { auto_attach: true },
+        session: previous
+            .map(|config| config.session)
+            .unwrap_or(SessionConfig { auto_attach: true }),
     };
     persist_config_and_state(
         paths,

@@ -503,10 +503,74 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
         root.local = normalize_local_path(&root.local, &paths.home_dir, &cwd)?;
     }
 
+    let previous = store
+        .load_optional_config()
+        .context("reading existing config snapshot before setup")?
+        .filter(|config| matches!(config.role, Role::Client))
+        .filter(|config| {
+            config.client.as_ref().is_some_and(|client| {
+                client.paired_server == input.paired_server
+                    && client
+                        .server_ssh_user
+                        .as_deref()
+                        .is_none_or(|user| user == input.server_ssh_user)
+            })
+        });
+    let previous_client = previous.as_ref().and_then(|config| config.client.as_ref());
+    if let Some(client) = previous_client {
+        let mut existing_names = BTreeSet::new();
+        for pair in &client.sync_pairs {
+            if !existing_names.insert(&pair.name) {
+                bail!("multiple configured syncs use the name `{}`; resolve the duplicates before setup", pair.name);
+            }
+            let local = normalize_local_path(&pair.local, &paths.home_dir, &cwd)?;
+            if pair.mode != SYNC_MODE_TWO_WAY_RESOLVED {
+                bail!(
+                    "existing sync `{}` uses unsupported mode `{}`; setup will not change it",
+                    pair.name,
+                    pair.mode
+                );
+            }
+            if let Some(root) = input
+                .sync_roots
+                .iter_mut()
+                .find(|root| root.name == pair.name)
+            {
+                if root.local != local
+                    || root.remote != pair.remote
+                    || root.ignore_paths != pair.ignore_paths
+                {
+                    bail!("requested sync `{}` conflicts with its saved endpoints or exclusions; setup will not replace it", pair.name);
+                }
+                root.kind = pair.kind.clone();
+                root.label = pair.label.clone();
+            } else {
+                input.sync_roots.push(SyncRootInput {
+                    name: pair.name.clone(),
+                    local,
+                    remote: pair.remote.clone(),
+                    ignore_paths: pair.ignore_paths.clone(),
+                    kind: pair.kind.clone(),
+                    label: pair.label.clone(),
+                });
+            }
+        }
+    }
+
     let tailscale_ok = preflight.tailscale_ok;
     verify_server_ssh_port(runner, &input.paired_server)?;
     ensure_noninteractive_server_ssh(paths, runner, &input.paired_server, &input.server_ssh_user)?;
     let server_etterminal_path = detect_remote_etterminal_path(runner, &input.paired_server)?;
+
+    // Check every live conflict before replacing configuration or creating any
+    // session. A later conflict must not leave earlier roots partially applied.
+    let existing_syncs_output = run_checked(runner, "mutagen", &mutagen_list_args())?;
+    let existing_syncs = parse_list_output(&existing_syncs_output.stdout);
+    let reusable = input
+        .sync_roots
+        .iter()
+        .map(|root| has_matching_existing_sync(&existing_syncs, root))
+        .collect::<Result<Vec<_>>>()?;
 
     let sync_pairs = input
         .sync_roots
@@ -529,10 +593,14 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
             paired_server: input.paired_server.clone(),
             server_ssh_user: Some(input.server_ssh_user.clone()),
             server_etterminal_path: Some(server_etterminal_path),
-            pinned: vec![],
+            pinned: previous_client
+                .map(|client| client.pinned.clone())
+                .unwrap_or_default(),
             sync_pairs: sync_pairs.clone(),
         }),
-        session: SessionConfig { auto_attach: true },
+        session: previous
+            .map(|config| config.session)
+            .unwrap_or(SessionConfig { auto_attach: true }),
     };
     let mut sync_states = sync_pairs
         .iter()
@@ -566,11 +634,8 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
         },
     )?;
 
-    let existing_syncs_output = run_checked(runner, "mutagen", &mutagen_list_args())?;
-    let existing_syncs = parse_list_output(&existing_syncs_output.stdout);
-
     for (index, root) in input.sync_roots.iter().enumerate() {
-        if !has_matching_existing_sync(&existing_syncs, root)? {
+        if !reusable[index] {
             let args = build_create_args_with_ignores(
                 &root.name,
                 &root.local,

@@ -425,6 +425,152 @@ fn setup_reloads_an_existing_agent_for_each_role() {
 }
 
 #[test]
+fn server_setup_retry_preserves_default_pins_and_preferences() {
+    let temporary = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temporary.path().to_path_buf());
+    let store = Store::new(paths.clone());
+    let runner = FakeRunner::default();
+    apply_server_setup(&paths, &store, &runner, "my-server".into()).unwrap();
+    let mut config = store.load_config().unwrap();
+    let server = config.server.as_mut().unwrap();
+    server.default_session = "workspace".into();
+    server.boot_sessions = vec!["workspace".into(), "nightly".into()];
+    config.session.auto_attach = false;
+    store.save_config(&config).unwrap();
+
+    let summary = apply_server_setup(&paths, &store, &runner, "mac-mini".into()).unwrap();
+    let saved = store.load_config().unwrap();
+    assert_eq!(summary.default_session, "workspace");
+    assert!(!saved.session.auto_attach);
+    let server = saved.server.unwrap();
+    assert_eq!(server.host_label, "my-server");
+    assert_eq!(server.boot_sessions, vec!["workspace", "nightly"]);
+}
+
+#[test]
+fn client_setup_retry_preserves_omitted_syncs_and_rejects_changed_configuration() {
+    let temporary = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temporary.path().to_path_buf());
+    let store = Store::new(paths.clone());
+    let root = SyncRootInput {
+        name: "project".into(),
+        local: "/Users/me/project".into(),
+        remote: "devuser@mac-mini:~/project".into(),
+        ignore_paths: vec![".env".into()],
+        kind: None,
+        label: None,
+    };
+    let runner = FakeRunner::default();
+    let input = ClientSetupInput {
+        paired_server: "mac-mini".into(),
+        server_ssh_user: "devuser".into(),
+        sync_roots: vec![root.clone()],
+    };
+    apply_client_setup(&paths, &store, &runner, input.clone()).unwrap();
+    let mut config = store.load_config().unwrap();
+    config.client.as_mut().unwrap().pinned = vec!["nightly".into()];
+    config.session.auto_attach = false;
+    store.save_config(&config).unwrap();
+    let mut retry = input.clone();
+    retry.sync_roots.clear();
+    apply_client_setup(&paths, &store, &runner, retry).unwrap();
+    let saved = store.load_config().unwrap();
+    assert!(!saved.session.auto_attach);
+    assert_eq!(saved.client.as_ref().unwrap().pinned, vec!["nightly"]);
+    assert_eq!(saved.client.as_ref().unwrap().sync_pairs.len(), 1);
+    assert_eq!(
+        saved.client.as_ref().unwrap().sync_pairs[0].ignore_paths,
+        vec![".env"]
+    );
+    let before = fs::read(&paths.config_file).unwrap();
+    let state_before = fs::read(&paths.state_file).unwrap();
+    let mut conflict = input;
+    conflict.sync_roots[0].ignore_paths.clear();
+    assert!(apply_client_setup(&paths, &store, &runner, conflict).is_err());
+    assert_eq!(fs::read(&paths.config_file).unwrap(), before);
+    assert_eq!(fs::read(&paths.state_file).unwrap(), state_before);
+}
+
+#[test]
+fn setup_preserves_unreadable_configuration_instead_of_resetting_it() {
+    for server in [true, false] {
+        let temporary = tempfile::tempdir().unwrap();
+        let paths = Paths::new(temporary.path().to_path_buf());
+        let store = Store::new(paths.clone());
+        fs::create_dir_all(&paths.config_dir).unwrap();
+        fs::write(&paths.config_file, "invalid TOML [").unwrap();
+        let runner = FakeRunner::default();
+        let failed = if server {
+            apply_server_setup(&paths, &store, &runner, "mac-mini".into()).is_err()
+        } else {
+            apply_client_setup(
+                &paths,
+                &store,
+                &runner,
+                ClientSetupInput {
+                    paired_server: "mac-mini".into(),
+                    server_ssh_user: "devuser".into(),
+                    sync_roots: vec![],
+                },
+            )
+            .is_err()
+        };
+        assert!(failed);
+        assert_eq!(
+            fs::read_to_string(&paths.config_file).unwrap(),
+            "invalid TOML ["
+        );
+        assert!(!paths.ssh_dir.exists());
+        assert!(!paths.state_file.exists());
+    }
+}
+
+#[test]
+fn client_setup_live_conflict_preserves_config_and_does_not_create_earlier_roots() {
+    let temporary = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temporary.path().to_path_buf());
+    let store = Store::new(paths.clone());
+    let mut input = ClientSetupInput {
+        paired_server: "mac-mini".into(),
+        server_ssh_user: "devuser".into(),
+        sync_roots: vec![],
+    };
+    apply_client_setup(&paths, &store, &FakeRunner::default(), input.clone()).unwrap();
+    let before = fs::read(&paths.config_file).unwrap();
+    let state_before = fs::read(&paths.state_file).unwrap();
+    for name in ["first", "conflict"] {
+        input.sync_roots.push(SyncRootInput {
+            name: name.into(),
+            local: format!("/Users/me/{name}"),
+            remote: format!("mac-mini:~/{name}"),
+            ignore_paths: vec![],
+            kind: None,
+            label: None,
+        });
+    }
+    let runner = FakeRunner::with_stubs(vec![Stub {
+        program: "mutagen".into(),
+        args: vec!["sync".into(), "list".into()],
+        output: Output {
+            stdout: "Name: conflict\nAlpha:\n URL: /different\nBeta:\n URL: mac-mini:~/different\n"
+                .into(),
+            stderr: String::new(),
+            success: true,
+            exit_code: Some(0),
+        },
+    }]);
+    assert!(apply_client_setup(&paths, &store, &runner, input).is_err());
+    assert_eq!(fs::read(&paths.config_file).unwrap(), before);
+    assert_eq!(fs::read(&paths.state_file).unwrap(), state_before);
+    assert!(!runner
+        .calls
+        .borrow()
+        .iter()
+        .any(|(program, args)| program == "mutagen"
+            && args.get(1).map(String::as_str) == Some("create")));
+}
+
+#[test]
 fn setup_does_not_load_a_new_agent_when_unloading_the_existing_one_fails() {
     let temporary = tempfile::tempdir().unwrap();
     let paths = Paths::new(temporary.path().to_path_buf());
@@ -1522,6 +1668,9 @@ fn client_setup_rolls_back_config_when_state_write_fails() {
     assert!(!paths.state_file.exists());
 
     let calls = runner.calls.borrow();
-    assert!(!calls.iter().any(|(program, _)| program == "mutagen"));
+    assert!(!calls
+        .iter()
+        .any(|(program, args)| program == "mutagen"
+            && args.get(1).map(String::as_str) == Some("create")));
     assert!(!calls.iter().any(|(program, _)| program == "launchctl"));
 }

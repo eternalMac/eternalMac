@@ -39,6 +39,20 @@ impl Store {
         Ok(toml::from_str(&raw)?)
     }
 
+    pub fn load_optional_config(&self) -> Result<Option<Config>> {
+        match self.load_config() {
+            Ok(config) => Ok(Some(config)),
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == ErrorKind::NotFound) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub fn save_state(&self, state: &State) -> Result<()> {
         ensure_private_dir(&self.paths.state_dir)?;
         let serialized = serde_json::to_string_pretty(state)?;
