@@ -109,6 +109,7 @@ Host {server_host}\n\
   IdentityFile \"{identity_file}\"\n\
   IdentitiesOnly yes\n\
   PreferredAuthentications publickey\n\
+Host *\n\
 # <<< eternalmac {server_host} <<<\n"
     )
 }

@@ -198,6 +198,29 @@ fn managed_identity_path_does_not_expand_percent_tokens() {
 }
 
 #[test]
+fn managed_hosts_do_not_capture_existing_global_ssh_options() {
+    let temporary = tempfile::tempdir().unwrap();
+    let config_path = temporary.path().join("ssh_config");
+    let original = "ServerAliveInterval 17\nHost unrelated.ts.net\n  User someone\n";
+    let block = render_managed_host_block("server.ts.net", "devuser", "/tmp/key");
+    std::fs::write(
+        &config_path,
+        upsert_managed_host_block(original, "server.ts.net", &block),
+    )
+    .unwrap();
+    let output = std::process::Command::new("/usr/bin/ssh")
+        .args(["-G", "-F"])
+        .arg(&config_path)
+        .arg("unrelated.ts.net")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line == "serveraliveinterval 17"));
+}
+
+#[test]
 fn upsert_managed_host_block_prepends_new_block() {
     let existing = "Host github.com\n  User git\n";
     let block = render_managed_host_block("mac-mini.example.ts.net", "devuser", "/tmp/key");
