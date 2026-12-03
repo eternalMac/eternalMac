@@ -505,6 +505,9 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
         root.local = normalize_local_path(&root.local, &paths.home_dir, &cwd)?;
     }
 
+    let _config_lock = store
+        .lock_config()
+        .context("locking config for client setup")?;
     let previous = store
         .load_optional_config()
         .context("reading existing config snapshot before setup")?

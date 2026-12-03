@@ -1,5 +1,6 @@
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
+use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::process;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,6 +19,20 @@ pub struct Store {
     paths: Paths,
 }
 
+pub struct ConfigLock {
+    file: std::fs::File,
+}
+
+impl Drop for ConfigLock {
+    fn drop(&mut self) {
+        // The open file owns this advisory lock; close also releases it if
+        // unlocking is interrupted or the process exits.
+        unsafe {
+            libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
+        }
+    }
+}
+
 impl Store {
     pub fn new(paths: Paths) -> Self {
         Self { paths }
@@ -25,6 +40,27 @@ impl Store {
 
     pub fn home_dir(&self) -> &Path {
         &self.paths.home_dir
+    }
+
+    pub fn lock_config(&self) -> Result<ConfigLock> {
+        ensure_private_dir(&self.paths.config_dir)?;
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(self.paths.config_dir.join("config.lock"))?;
+        loop {
+            // flock applies to this open description across threads/processes.
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+                return Ok(ConfigLock { file });
+            }
+            let error = std::io::Error::last_os_error();
+            if error.kind() != ErrorKind::Interrupted {
+                return Err(error.into());
+            }
+        }
     }
 
     pub fn save_config(&self, config: &Config) -> Result<()> {

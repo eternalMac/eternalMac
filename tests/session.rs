@@ -117,6 +117,29 @@ fn pin_adds_missing_session() {
 }
 
 #[test]
+fn concurrent_pins_preserve_all_configuration_updates() {
+    let temporary = tempfile::tempdir().unwrap();
+    let store = Store::new(Paths::new(temporary.path().to_path_buf()));
+    save_config(&store, Some(vec!["default".into()]), None);
+    let writers: Vec<_> = (0..8)
+        .map(|index| {
+            let store = store.clone();
+            std::thread::spawn(move || {
+                pin_session_with(&store, &format!("session-{index}")).unwrap()
+            })
+        })
+        .collect();
+    for writer in writers {
+        writer.join().unwrap();
+    }
+    let pins = store.load_config().unwrap().server.unwrap().boot_sessions;
+    assert_eq!(pins.len(), 9);
+    for index in 0..8 {
+        assert!(pins.contains(&format!("session-{index}")));
+    }
+}
+
+#[test]
 fn invalid_session_names_are_rejected_before_commands_or_config_changes() {
     let tempdir = tempfile::tempdir().unwrap();
     let paths = Paths::new(tempdir.path().to_path_buf());

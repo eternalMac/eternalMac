@@ -208,6 +208,9 @@ pub fn apply_server_setup<R: Runner>(
     runner: &R,
     host_label: String,
 ) -> Result<ServerSetupSummary> {
+    let _config_lock = store
+        .lock_config()
+        .context("locking config for server setup")?;
     let previous = store
         .load_optional_config()
         .context("reading existing config snapshot before setup")?

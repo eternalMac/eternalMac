@@ -159,6 +159,9 @@ pub fn create_with<R: Runner>(store: &Store, runner: &R, name: &str) -> Result<(
 
 pub fn pin_session_with(store: &Store, name: &str) -> Result<Vec<String>> {
     service::validate_name(name)?;
+    let _config_lock = store
+        .lock_config()
+        .context("locking config for session pin")?;
     let mut config = store
         .load_config()
         .context("loading config for session pin")?;
@@ -188,6 +191,9 @@ pub fn pin_session_with(store: &Store, name: &str) -> Result<Vec<String>> {
 }
 
 pub fn unpin_session_with(store: &Store, name: &str) -> Result<Vec<String>> {
+    let _config_lock = store
+        .lock_config()
+        .context("locking config for session unpin")?;
     let mut config = store
         .load_config()
         .context("loading config for session unpin")?;

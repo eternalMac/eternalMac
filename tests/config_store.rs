@@ -193,3 +193,21 @@ fn save_state_forces_owner_only_file_and_directory_permissions() {
     assert_eq!(file_mode, 0o600);
     assert_eq!(dir_mode & 0o077, 0);
 }
+#[test]
+fn config_lock_serializes_writers_and_releases_on_drop() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let temporary = tempfile::tempdir().unwrap();
+    let store = Store::new(Paths::new(temporary.path().to_path_buf()));
+    let first = store.lock_config().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let other = store.clone();
+    let writer = std::thread::spawn(move || {
+        let _guard = other.lock_config().unwrap();
+        sender.send(()).unwrap();
+    });
+    assert!(receiver.recv_timeout(Duration::from_millis(100)).is_err());
+    drop(first);
+    receiver.recv_timeout(Duration::from_secs(3)).unwrap();
+    writer.join().unwrap();
+}

@@ -69,6 +69,7 @@ pub fn add_with_ignores<R: Runner>(
     remote: &str,
     ignore_paths: &[String],
 ) -> Result<SyncPairConfig> {
+    let _config_lock = store.lock_config().context("locking config for sync add")?;
     let mut config = store
         .load_config()
         .context("loading client config for sync add")?;
