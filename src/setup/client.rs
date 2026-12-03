@@ -308,11 +308,13 @@ fn upsert_managed_ssh_config(
             ));
         }
     };
-    let block = render_managed_host_block(
-        server_host,
-        server_user,
-        &identity_file.display().to_string(),
-    );
+    let filename = identity_file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("managed SSH identity has no valid filename")?;
+    // The generated key always lives under this user's .ssh. Let OpenSSH
+    // resolve the home rather than embedding expandable or multiline text.
+    let block = render_managed_host_block(server_host, server_user, &format!("~/.ssh/{filename}"));
     let updated = upsert_managed_host_block(&existing, server_host, &block);
     if updated != existing {
         fs::write(&paths.ssh_config_file, updated)?;

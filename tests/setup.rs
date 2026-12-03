@@ -384,6 +384,31 @@ fn client_setup_ignores_banners_when_discovering_the_remote_terminal() {
 }
 
 #[test]
+fn managed_ssh_configuration_does_not_embed_special_home_directory_characters() {
+    let temporary = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temporary.path().join("home${UNSET}\nwith spaces"));
+    let store = Store::new(paths.clone());
+    apply_client_setup(
+        &paths,
+        &store,
+        &FakeRunner::default(),
+        ClientSetupInput {
+            paired_server: "mac-mini".into(),
+            server_ssh_user: "devuser".into(),
+            sync_roots: vec![],
+        },
+    )
+    .unwrap();
+    let ssh = fs::read_to_string(&paths.ssh_config_file).unwrap();
+    assert!(ssh.contains("IdentityFile \"~/.ssh/eternalmac_devuser_mac_mini_ed25519\""));
+    assert!(!ssh.contains("UNSET"));
+    assert!(paths
+        .ssh_dir
+        .join("eternalmac_devuser_mac_mini_ed25519")
+        .exists());
+}
+
+#[test]
 fn setup_reloads_an_existing_agent_for_each_role() {
     for server in [true, false] {
         let temporary = tempfile::tempdir().unwrap();
