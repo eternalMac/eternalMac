@@ -186,10 +186,13 @@ fn sync_add_runs_mutagen_create_and_persists_pair() {
     let calls = runner.calls.borrow();
     assert_eq!(
         calls.as_slice(),
-        &[(
-            "mutagen".into(),
-            build_create_args("project", "~/src/project", "mac-mini:~/remote/project")
-        )]
+        &[
+            ("mutagen".into(), list_args()),
+            (
+                "mutagen".into(),
+                build_create_args("project", "~/src/project", "mac-mini:~/remote/project")
+            )
+        ]
     );
     let config = store.load_config().unwrap();
     let saved_pairs = &config.client.unwrap().sync_pairs;
@@ -223,15 +226,18 @@ fn sync_add_accepts_explicit_ignore_patterns_and_persists_them() {
     let calls = runner.calls.borrow();
     assert_eq!(
         calls.as_slice(),
-        &[(
-            "mutagen".into(),
-            build_create_args_with_ignores(
-                "project",
-                "~/src/project",
-                "devuser@mac-mini:~/remote/project",
-                &[".env".to_string(), "secrets/".to_string()]
+        &[
+            ("mutagen".into(), list_args()),
+            (
+                "mutagen".into(),
+                build_create_args_with_ignores(
+                    "project",
+                    "~/src/project",
+                    "devuser@mac-mini:~/remote/project",
+                    &[".env".to_string(), "secrets/".to_string()]
+                )
             )
-        )]
+        ]
     );
     let config = store.load_config().unwrap();
     let saved_pairs = config.client.unwrap().sync_pairs;
@@ -259,14 +265,17 @@ fn sync_add_resolves_bare_remote_path_against_paired_server() {
     let calls = runner.calls.borrow();
     assert_eq!(
         calls.as_slice(),
-        &[(
-            "mutagen".into(),
-            build_create_args(
-                "project",
-                "~/src/project",
-                "devuser@mac-mini:~/remote/project"
+        &[
+            ("mutagen".into(), list_args()),
+            (
+                "mutagen".into(),
+                build_create_args(
+                    "project",
+                    "~/src/project",
+                    "devuser@mac-mini:~/remote/project"
+                )
             )
-        )]
+        ]
     );
     let config = store.load_config().unwrap();
     let saved_pairs = config.client.unwrap().sync_pairs;
@@ -294,10 +303,13 @@ fn sync_add_preserves_full_remote_endpoint() {
     let calls = runner.calls.borrow();
     assert_eq!(
         calls.as_slice(),
-        &[(
-            "mutagen".into(),
-            build_create_args("project", "~/src/project", "other@devbox:~/remote/project")
-        )]
+        &[
+            ("mutagen".into(), list_args()),
+            (
+                "mutagen".into(),
+                build_create_args("project", "~/src/project", "other@devbox:~/remote/project")
+            )
+        ]
     );
 }
 
@@ -400,4 +412,112 @@ fn sync_status_runs_mutagen_list_and_returns_output() {
     assert_eq!(output, "Status: Watching for changes");
     let calls = runner.calls.borrow();
     assert_eq!(calls.as_slice(), &[("mutagen".into(), list_args())]);
+}
+
+fn existing_dotsync_pair() -> SyncPairConfig {
+    SyncPairConfig {
+        name: "dotsync-codex".into(),
+        local: "/Users/me/.codex".into(),
+        remote: "mac-mini:~/.codex".into(),
+        mode: "two-way-resolved".into(),
+        ignore_paths: vec!["auth.json".into()],
+        kind: Some("dotsync".into()),
+        label: Some("Codex".into()),
+    }
+}
+
+const EXISTING_DOTSYNC: &str = "Name: dotsync-codex\nIdentifier: sync_one\nAlpha:\n URL: /Users/me/.codex\nBeta:\n URL: mac-mini:~/.codex\nStatus: Watching for changes\n";
+
+#[test]
+fn repeating_sync_add_reuses_live_session_and_retains_dotsync_metadata() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let store = Store::new(Paths::new(tempdir.path().to_path_buf()));
+    save_client_config(&store, vec![existing_dotsync_pair()]);
+    let runner = FakeRunner::success(EXISTING_DOTSYNC);
+    let pair = add_with_ignores(
+        &store,
+        &runner,
+        "dotsync-codex",
+        "/Users/me/.codex",
+        "~/.codex",
+        &["auth.json".into()],
+    )
+    .unwrap();
+    assert_eq!(pair.kind.as_deref(), Some("dotsync"));
+    assert_eq!(pair.label.as_deref(), Some("Codex"));
+    assert_eq!(
+        runner.calls.borrow().as_slice(),
+        &[("mutagen".into(), vec!["sync".into(), "list".into()])]
+    );
+    assert_eq!(list_with(&store).unwrap().len(), 1);
+}
+
+#[test]
+fn sync_add_rejects_duplicates_untracked_sessions_and_changed_exclusions() {
+    for (tracked, listing, ignores) in [
+        (
+            true,
+            format!("{EXISTING_DOTSYNC}{EXISTING_DOTSYNC}"),
+            vec!["auth.json".into()],
+        ),
+        (false, EXISTING_DOTSYNC.into(), vec!["auth.json".into()]),
+        (true, EXISTING_DOTSYNC.into(), vec![]),
+    ] {
+        let tempdir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tempdir.path().to_path_buf());
+        let store = Store::new(paths.clone());
+        save_client_config(
+            &store,
+            if tracked {
+                vec![existing_dotsync_pair()]
+            } else {
+                vec![]
+            },
+        );
+        let before = std::fs::read(&paths.config_file).unwrap();
+        let runner = FakeRunner::success(&listing);
+        assert!(add_with_ignores(
+            &store,
+            &runner,
+            "dotsync-codex",
+            "/Users/me/.codex",
+            "~/.codex",
+            &ignores
+        )
+        .is_err());
+        assert!(runner
+            .calls
+            .borrow()
+            .iter()
+            .all(|(_, args)| args.get(1).map(String::as_str) != Some("create")));
+        assert_eq!(std::fs::read(&paths.config_file).unwrap(), before);
+    }
+}
+
+#[test]
+fn sync_add_recreates_a_missing_tracked_session_without_losing_metadata() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let store = Store::new(Paths::new(tempdir.path().to_path_buf()));
+    save_client_config(&store, vec![existing_dotsync_pair()]);
+    let runner = FakeRunner::success("");
+    let pair = add_with_ignores(
+        &store,
+        &runner,
+        "dotsync-codex",
+        "/Users/me/.codex",
+        "~/.codex",
+        &["auth.json".into()],
+    )
+    .unwrap();
+    assert_eq!(pair.kind.as_deref(), Some("dotsync"));
+    assert_eq!(list_with(&store).unwrap().len(), 1);
+    assert_eq!(
+        runner
+            .calls
+            .borrow()
+            .iter()
+            .filter(|(_, args)| args.get(1).map(String::as_str) == Some("create"))
+            .count(),
+        1
+    );
 }

@@ -5,7 +5,7 @@ use crate::config::store::Store;
 use crate::model::config::{ClientConfig, SyncPairConfig};
 use crate::process::runner::{command_failed, Output, Runner};
 use crate::sync::service::build_pair;
-use crate::tooling::mutagen::{build_create_args_with_ignores, list_args};
+use crate::tooling::mutagen::{build_create_args_with_ignores, list_args, parse_list_output};
 use crate::tooling::ssh::build_sync_destination;
 
 fn run_checked<R: Runner>(runner: &R, program: &str, args: &[String]) -> Result<Output> {
@@ -78,7 +78,7 @@ pub fn add_with_ignores<R: Runner>(
     let remote = resolve_remote_endpoint(client, remote);
     let pair = build_pair(name, local, &remote, None);
 
-    let sync_pair = SyncPairConfig {
+    let mut sync_pair = SyncPairConfig {
         name: pair.name,
         local: pair.local,
         remote: pair.remote,
@@ -91,6 +91,17 @@ pub fn add_with_ignores<R: Runner>(
         .sync_pairs
         .iter()
         .position(|existing| existing.name == sync_pair.name);
+    if client
+        .sync_pairs
+        .iter()
+        .filter(|pair| pair.name == name)
+        .count()
+        > 1
+    {
+        return Err(anyhow!(
+            "multiple configured sync pairs use the name `{name}`; resolve the duplicates first"
+        ));
+    }
     if let Some(existing) = existing_index.and_then(|index| client.sync_pairs.get(index)) {
         if existing.local != sync_pair.local || existing.remote != sync_pair.remote {
             return Err(anyhow!(
@@ -98,6 +109,28 @@ pub fn add_with_ignores<R: Runner>(
                 sync_pair.name
             ));
         }
+        if existing.ignore_paths != sync_pair.ignore_paths || existing.mode != sync_pair.mode {
+            return Err(anyhow!("sync `{name}` already has different exclusions or mode; sync add cannot change a running session's configuration"));
+        }
+        sync_pair = existing.clone();
+    }
+
+    let listing = run_checked(runner, "mutagen", &list_args())?;
+    let live = parse_list_output(&listing.stdout);
+    let mut matching = live.iter().filter(|session| session.name == name);
+    if let Some(existing) = matching.next() {
+        if matching.next().is_some() {
+            return Err(anyhow!("multiple Mutagen sessions use the name `{name}`; remove the duplicates before adding this sync"));
+        }
+        if existing.alpha_url.as_deref() != Some(sync_pair.local.as_str())
+            || existing.beta_url.as_deref() != Some(sync_pair.remote.as_str())
+        {
+            return Err(anyhow!("Mutagen session `{name}` already uses different endpoints; choose a different name"));
+        }
+        if existing_index.is_none() {
+            return Err(anyhow!("Mutagen session `{name}` already exists outside this configuration; choose a different name to avoid changing an unmanaged sync"));
+        }
+        return Ok(sync_pair);
     }
 
     run_checked(
