@@ -101,6 +101,8 @@ fn local_path_normalization_does_not_require_existing_directories() {
     use std::path::Path;
     for (input, expected) in [
         ("~/src/../project", "/Users/test/project"),
+        ("~//", "/Users/test"),
+        ("~///project", "/Users/test/project"),
         ("./src/../project", "/work/project"),
         ("../project", "/project"),
         ("/../../project", "/project"),

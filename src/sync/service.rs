@@ -11,7 +11,7 @@ pub fn normalize_local_path(value: &str, home: &Path, cwd: &Path) -> Result<Stri
     let expanded = if value == "~" {
         home.to_path_buf()
     } else if let Some(relative) = value.strip_prefix("~/") {
-        home.join(relative)
+        home.join(relative.trim_start_matches('/'))
     } else if value.starts_with('~') {
         bail!("use an absolute local path instead of a named-user home shortcut");
     } else {
