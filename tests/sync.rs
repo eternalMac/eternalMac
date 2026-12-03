@@ -563,3 +563,39 @@ fn sync_add_recreates_a_missing_tracked_session_without_losing_metadata() {
         1
     );
 }
+
+#[test]
+fn failed_external_creation_leaves_a_retryable_saved_pair() {
+    struct CreationFails;
+    impl Runner for CreationFails {
+        fn run(&self, _program: &str, args: &[String]) -> anyhow::Result<Output> {
+            let success = args.get(1).map(String::as_str) != Some("create");
+            Ok(Output {
+                stdout: String::new(),
+                stderr: "creation failed".into(),
+                success,
+                exit_code: Some(if success { 0 } else { 1 }),
+            })
+        }
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let store = Store::new(Paths::new(temporary.path().to_path_buf()));
+    save_client_config(&store, vec![]);
+    assert!(add_with(
+        &store,
+        &CreationFails,
+        "project",
+        "/Users/me/project",
+        "~/project"
+    )
+    .is_err());
+    assert_eq!(list_with(&store).unwrap().len(), 1);
+    let runner = FakeRunner::success("");
+    add_with(&store, &runner, "project", "/Users/me/project", "~/project").unwrap();
+    assert_eq!(list_with(&store).unwrap().len(), 1);
+    assert!(runner
+        .calls
+        .borrow()
+        .iter()
+        .any(|(_, args)| args.get(1).map(String::as_str) == Some("create")));
+}

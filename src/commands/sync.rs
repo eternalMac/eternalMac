@@ -145,6 +145,17 @@ pub fn add_with_ignores<R: Runner>(
         return Ok(sync_pair);
     }
 
+    if let Some(index) = existing_index {
+        client.sync_pairs[index] = sync_pair.clone();
+    } else {
+        client.sync_pairs.push(sync_pair.clone());
+    }
+
+    store
+        .save_config(&config)
+        .context("saving client config after sync add")?;
+
+    // Save intent first so an interrupted or failed creation can be retried.
     run_checked(
         runner,
         "mutagen",
@@ -155,16 +166,6 @@ pub fn add_with_ignores<R: Runner>(
             &sync_pair.ignore_paths,
         ),
     )?;
-
-    if let Some(index) = existing_index {
-        client.sync_pairs[index] = sync_pair.clone();
-    } else {
-        client.sync_pairs.push(sync_pair.clone());
-    }
-
-    store
-        .save_config(&config)
-        .context("saving client config after sync add")?;
 
     Ok(sync_pair)
 }

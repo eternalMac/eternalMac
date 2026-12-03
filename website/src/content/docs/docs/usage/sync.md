@@ -25,6 +25,8 @@ eternalMac sync add project \
   --ignore "secrets/"
 ```
 
+Repeating `sync add` with the same name, endpoints, and exclusions reuses its existing session. If creation fails after the pair is saved, correct the reported problem and repeat the same command to finish it. Conflicting names or changed settings are rejected before another session is created.
+
 List configured sync pairs:
 
 ```bash
