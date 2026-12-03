@@ -246,7 +246,9 @@ fn capture_with_timeout(child: Child, started: Instant, timeout: Duration) -> Re
         }
         let stdout_done = drain_available(&mut stdout, &mut captured_stdout)?;
         let stderr_done = drain_available(&mut stderr, &mut captured_stderr)?;
-        if status.is_none() {
+        // Keep the leader unreaped while descendants may still own a pipe.
+        // Its PID must remain reserved until group cleanup is no longer needed.
+        if status.is_none() && stdout_done && stderr_done {
             status = group.child.try_wait()?;
         }
         if let Some(status) = status.filter(|_| stdout_done && stderr_done) {
