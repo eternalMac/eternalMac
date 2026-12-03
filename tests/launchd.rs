@@ -99,31 +99,21 @@ fn plist_render_neutralizes_structure_breakout_in_program_arguments() {
     assert!(!xml.contains("</string><key>Injected</key>"));
 }
 #[test]
-fn launch_agent_executable_survives_homebrew_version_cleanup() {
+fn launch_agent_executable_uses_only_a_verified_homebrew_opt_link() {
     use eternalmac::platform::launchd::stable_executable_path;
-    use std::path::Path;
-    for (current, expected) in [
-        (
-            "/opt/homebrew/Cellar/eternalmac/0.2.1/bin/eternalMac",
-            "/opt/homebrew/opt/eternalmac/bin/eternalMac",
-        ),
-        (
-            "/usr/local/Cellar/eternalmac/0.2.1/bin/eternalMac",
-            "/usr/local/opt/eternalmac/bin/eternalMac",
-        ),
-        (
-            "/work/target/debug/eternalMac",
-            "/work/target/debug/eternalMac",
-        ),
-        ("/Users/me/bin/eternalMac", "/Users/me/bin/eternalMac"),
-        (
-            "/tmp/Cellar/other/1/bin/eternalMac",
-            "/tmp/Cellar/other/1/bin/eternalMac",
-        ),
-    ] {
-        assert_eq!(
-            stable_executable_path(Path::new(current)),
-            Path::new(expected)
-        );
-    }
+    let temporary = tempfile::tempdir().unwrap();
+    let prefix = temporary.path();
+    let version = prefix.join("Cellar/eternalmac/0.2.1");
+    let executable = version.join("bin/eternalMac");
+    std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
+    std::fs::write(&executable, "test executable").unwrap();
+    assert_eq!(stable_executable_path(&executable), executable);
+    std::fs::create_dir_all(prefix.join("opt")).unwrap();
+    std::os::unix::fs::symlink(&version, prefix.join("opt/eternalmac")).unwrap();
+    assert_eq!(
+        stable_executable_path(&executable),
+        prefix.join("opt/eternalmac/bin/eternalMac")
+    );
+    let custom = prefix.join("custom/bin/eternalMac");
+    assert_eq!(stable_executable_path(&custom), custom);
 }

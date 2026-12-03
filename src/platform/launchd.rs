@@ -21,7 +21,12 @@ pub fn stable_executable_path(current: &Path) -> PathBuf {
             .is_some_and(|name| name == "Cellar")
     {
         if let Some(prefix) = cellar.and_then(Path::parent) {
-            return prefix.join("opt/eternalmac/bin/eternalMac");
+            let stable = prefix.join("opt/eternalmac/bin/eternalMac");
+            if let (Ok(target), Ok(current)) = (stable.canonicalize(), current.canonicalize()) {
+                if target == current {
+                    return stable;
+                }
+            }
         }
     }
     current.to_path_buf()
