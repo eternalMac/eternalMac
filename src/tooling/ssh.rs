@@ -127,19 +127,18 @@ pub fn upsert_managed_host_block(existing: &str, server_host: &str, block: &str)
             // Keep the managed block first (OpenSSH uses the first value found),
             // but retain both sides of the old block, including other hosts.
             let remainder = format!("{}{}", &existing[..start], trailing_newline);
-            let remainder = remainder.trim_start_matches('\n');
             return if remainder.is_empty() {
                 block.to_string()
             } else {
-                format!("{block}\n{remainder}")
+                format!("{block}{remainder}")
             };
         }
     }
 
-    if existing.trim().is_empty() {
+    if existing.is_empty() {
         block.to_string()
     } else {
-        format!("{block}\n{}", existing.trim_start_matches('\n'))
+        format!("{block}{existing}")
     }
 }
 
