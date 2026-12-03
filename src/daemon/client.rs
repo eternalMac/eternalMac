@@ -105,11 +105,7 @@ fn sync_status(
     let local = normalize_local_path(&sync_pair.local, &paths.home_dir, &paths.home_dir).ok();
     let matching_syncs = parsed_syncs
         .iter()
-        .filter(|sync| {
-            sync.name == sync_pair.name
-                && sync.alpha_url.as_deref() == local.as_deref()
-                && sync.beta_url.as_deref() == Some(sync_pair.remote.as_str())
-        })
+        .filter(|sync| sync.name == sync_pair.name)
         .collect::<Vec<_>>();
 
     let Some(entry) = matching_syncs.first() else {
@@ -117,6 +113,11 @@ fn sync_status(
     };
     if matching_syncs.len() > 1 {
         return "degraded".into();
+    }
+    if entry.alpha_url.as_deref() != local.as_deref()
+        || entry.beta_url.as_deref() != Some(sync_pair.remote.as_str())
+    {
+        return "missing".into();
     }
 
     if entry.status.as_deref().is_some_and(status_is_active) {

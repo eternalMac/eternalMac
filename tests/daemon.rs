@@ -605,7 +605,7 @@ fn client_run_once_matches_sync_names_exactly() {
 }
 
 #[test]
-fn client_run_once_matches_syncs_by_name_and_endpoints_not_first_name_match() {
+fn client_run_once_rejects_ambiguous_names_even_when_one_endpoint_pair_is_healthy() {
     let tempdir = tempfile::tempdir().unwrap();
     let paths = Paths::new(tempdir.path().to_path_buf());
     let store = Store::new(paths.clone());
@@ -626,7 +626,7 @@ fn client_run_once_matches_syncs_by_name_and_endpoints_not_first_name_match() {
             "mutagen",
             list_args(),
             Output {
-                stdout: "Name: project\nIdentifier: sync_wrong\nLabels: None\nAlpha:\n    URL: /Users/me/other-project\n    Connection state: Connected\nBeta:\n    URL: mac-mini.example.ts.net:~/other-project\n    Connection state: Connected\nStatus: Watching for changes\n\nName: project\nIdentifier: sync_right\nLabels: None\nAlpha:\n    URL: /Users/me/project\n    Connection state: Connected\nBeta:\n    URL: mac-mini.example.ts.net:~/project\n    Connection state: Connected\nStatus: reconnecting\n".into(),
+                stdout: "Name: project\nIdentifier: sync_wrong\nLabels: None\nAlpha:\n    URL: /Users/me/other-project\n    Connection state: Connected\nBeta:\n    URL: mac-mini.example.ts.net:~/other-project\n    Connection state: Connected\nStatus: Watching for changes\n\nName: project\nIdentifier: sync_right\nLabels: None\nAlpha:\n    URL: /Users/me/project\n    Connection state: Connected\nBeta:\n    URL: mac-mini.example.ts.net:~/project\n    Connection state: Connected\nStatus: Watching for changes\n".into(),
                 stderr: String::new(),
                 success: true,
                 exit_code: Some(0),
