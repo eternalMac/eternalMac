@@ -311,12 +311,11 @@ pub fn apply_server_setup<R: Runner>(
     run_checked(runner, "launchctl", &launchctl_args)?;
 
     let server_reachable = true;
-    let healthy = tailscale_ok && server_reachable;
     store.save_state(&State {
         role: Role::Server,
         tailscale_ok,
         server_reachable,
-        healthy,
+        healthy: false,
         summary: "server setup complete; runtime health pending".into(),
         tailscale_dns: Some(dns_name.clone()),
         daemon_healthy: false,

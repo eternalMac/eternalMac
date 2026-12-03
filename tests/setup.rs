@@ -136,7 +136,7 @@ fn server_setup_writes_config_state_launch_agent_and_bootstrap_session() {
     );
     assert!(state.tailscale_ok);
     assert!(state.server_reachable);
-    assert!(state.healthy);
+    assert!(!state.healthy);
     assert_eq!(
         state.summary,
         "server setup complete; runtime health pending"
@@ -733,8 +733,8 @@ fn client_setup_persists_sync_pairs_and_creates_mutagen_sessions() {
 
     let state = store.load_state().unwrap();
     assert!(state.tailscale_ok);
-    assert!(state.server_reachable);
-    assert!(state.healthy);
+    assert!(!state.server_reachable);
+    assert!(!state.healthy);
     assert_eq!(
         state.summary,
         "client setup complete; runtime health pending"

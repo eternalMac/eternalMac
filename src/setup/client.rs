@@ -569,7 +569,6 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
     let existing_syncs_output = run_checked(runner, "mutagen", &mutagen_list_args())?;
     let existing_syncs = parse_list_output(&existing_syncs_output.stdout);
 
-    let mut created_sync_count = 0usize;
     for (index, root) in input.sync_roots.iter().enumerate() {
         if !has_matching_existing_sync(&existing_syncs, root)? {
             let args = build_create_args_with_ignores(
@@ -581,11 +580,10 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
             run_checked(runner, "mutagen", &args)?;
         }
         sync_states[index].status = "created".into();
-        created_sync_count += 1;
         store.save_state(&State {
             role: Role::Client,
             tailscale_ok,
-            server_reachable: created_sync_count > 0,
+            server_reachable: false,
             healthy: false,
             summary: "client setup in progress; finalizing sync prerequisites".into(),
             tailscale_dns: None,
@@ -627,13 +625,11 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
     ];
     run_checked(runner, "launchctl", &launchctl_args)?;
 
-    let server_reachable = !sync_pairs.is_empty();
-    let healthy = tailscale_ok && server_reachable;
     store.save_state(&State {
         role: Role::Client,
         tailscale_ok,
-        server_reachable,
-        healthy,
+        server_reachable: false,
+        healthy: false,
         summary: "client setup complete; runtime health pending".into(),
         tailscale_dns: None,
         daemon_healthy: false,
