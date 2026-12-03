@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
@@ -482,6 +482,19 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
         .map_err(|error| anyhow!("invalid paired server: {error}"))?;
     validate_ssh_user(&input.server_ssh_user)
         .map_err(|error| anyhow!("invalid server SSH username: {error}"))?;
+
+    let mut names = BTreeSet::new();
+    for root in &input.sync_roots {
+        if root.name.trim().is_empty() || root.remote.trim().is_empty() {
+            bail!("sync name and remote endpoint cannot be empty");
+        }
+        if !names.insert(&root.name) {
+            bail!(
+                "duplicate sync name `{}`; each sync root must have a unique name",
+                root.name
+            );
+        }
+    }
 
     let cwd = std::env::current_dir().context("resolving local sync directory")?;
     for root in &mut input.sync_roots {

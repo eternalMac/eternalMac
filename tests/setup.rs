@@ -278,6 +278,45 @@ fn server_setup_writes_config_state_launch_agent_and_bootstrap_session() {
 }
 
 #[test]
+fn client_setup_rejects_duplicate_or_blank_roots_before_ssh_and_persistence() {
+    for invalid_name in ["project", "", "   "] {
+        let temporary = tempfile::tempdir().unwrap();
+        let paths = Paths::new(temporary.path().to_path_buf());
+        let store = Store::new(paths.clone());
+        let runner = FakeRunner::default();
+        let root = SyncRootInput {
+            name: "project".into(),
+            local: "/Users/me/project".into(),
+            remote: "devuser@mac-mini:~/project".into(),
+            ignore_paths: vec![],
+            kind: None,
+            label: None,
+        };
+        let mut other = root.clone();
+        other.name = invalid_name.into();
+        assert!(apply_client_setup(
+            &paths,
+            &store,
+            &runner,
+            ClientSetupInput {
+                paired_server: "mac-mini".into(),
+                server_ssh_user: "devuser".into(),
+                sync_roots: vec![root, other],
+            }
+        )
+        .is_err());
+        assert!(!paths.config_file.exists());
+        assert!(!paths.state_file.exists());
+        assert!(!paths.ssh_config_file.exists());
+        assert!(!runner
+            .calls
+            .borrow()
+            .iter()
+            .any(|(program, _)| matches!(program.as_str(), "ssh" | "nc" | "mutagen")));
+    }
+}
+
+#[test]
 fn server_setup_installs_only_missing_dependencies() {
     let tempdir = tempfile::tempdir().unwrap();
     let paths = Paths::new(tempdir.path().to_path_buf());
