@@ -155,6 +155,8 @@ pub fn batch_login_check_args(host: &str) -> Vec<String> {
     ]
 }
 
+pub const ETTERMINAL_PATH_MARKER: &str = "__ETERNALMAC_ETTERMINAL__:";
+
 pub fn etterminal_path_probe_args(host: &str) -> Vec<String> {
     vec![
         "-o".into(),
@@ -164,7 +166,7 @@ pub fn etterminal_path_probe_args(host: &str) -> Vec<String> {
         "-o".into(),
         "ConnectTimeout=5".into(),
         host.into(),
-        "if [ -x /opt/homebrew/bin/etterminal ]; then printf '%s\\n' /opt/homebrew/bin/etterminal; elif [ -x /usr/local/bin/etterminal ]; then printf '%s\\n' /usr/local/bin/etterminal; else command -v etterminal; fi".into(),
+        format!("if [ -x /opt/homebrew/bin/etterminal ]; then eternalmac_terminal=/opt/homebrew/bin/etterminal; elif [ -x /usr/local/bin/etterminal ]; then eternalmac_terminal=/usr/local/bin/etterminal; else eternalmac_terminal=$(command -v etterminal) || exit 1; fi; case \"$eternalmac_terminal\" in /*) test -x \"$eternalmac_terminal\" || exit 1;; *) exit 1;; esac; printf '{ETTERMINAL_PATH_MARKER}%s\\n' \"$eternalmac_terminal\""),
     ]
 }
 

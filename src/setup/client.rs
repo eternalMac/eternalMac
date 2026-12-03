@@ -22,7 +22,7 @@ use crate::tooling::mutagen::{
 use crate::tooling::ssh::{
     batch_login_check_args, etterminal_path_probe_args, interactive_authorize_key_args,
     managed_identity_paths, port_probe_args, render_managed_host_block, upsert_managed_host_block,
-    validate_ssh_host, validate_ssh_user,
+    validate_ssh_host, validate_ssh_user, ETTERMINAL_PATH_MARKER,
 };
 use crate::tooling::tailscale::{parse_status_json, status_args};
 
@@ -425,13 +425,17 @@ fn detect_remote_etterminal_path<R: Runner>(runner: &R, server_host: &str) -> Re
     let args = etterminal_path_probe_args(server_host);
     let output = runner.run("ssh", &args)?;
     if output.success {
-        if let Some(path) = output
+        let mut paths = output
             .stdout
             .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-        {
-            return Ok(path.to_string());
+            .filter_map(|line| line.strip_prefix(ETTERMINAL_PATH_MARKER));
+        if let Some(path) = paths.next() {
+            if path.starts_with('/')
+                && !path.chars().any(char::is_control)
+                && paths.next().is_none()
+            {
+                return Ok(path.to_string());
+            }
         }
     }
 

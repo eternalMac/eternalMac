@@ -95,7 +95,7 @@ impl Runner for FakeRunner {
                     .to_string()
             }
             ("ssh", _) if args.last().is_some_and(|arg| arg.contains("etterminal")) => {
-                "/opt/homebrew/bin/etterminal\n".to_string()
+                "__ETERNALMAC_ETTERMINAL__:/opt/homebrew/bin/etterminal\n".to_string()
             }
             _ => String::new(),
         };
@@ -352,6 +352,34 @@ fn client_setup_stops_at_preflight_when_tailscale_is_not_running() {
             .borrow()
             .iter()
             .any(|(program, _)| matches!(program.as_str(), "nc" | "ssh" | "launchctl")));
+    }
+}
+
+#[test]
+fn client_setup_ignores_banners_when_discovering_the_remote_terminal() {
+    for (stdout, accepted) in [
+        ("Welcome to the server\n__ETERNALMAC_ETTERMINAL__:/opt/homebrew/bin/etterminal\nGoodbye\n", true),
+        ("Welcome to the server\n", false),
+        ("__ETERNALMAC_ETTERMINAL__:relative/path\n", false),
+        ("__ETERNALMAC_ETTERMINAL__:/first\n__ETERNALMAC_ETTERMINAL__:/second\n", false),
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let paths = Paths::new(temporary.path().to_path_buf());
+        let store = Store::new(paths.clone());
+        let runner = FakeRunner::with_stubs(vec![Stub {
+            program: "ssh".into(),
+            args: eternalmac::tooling::ssh::etterminal_path_probe_args("mac-mini"),
+            output: Output { stdout: stdout.into(), stderr: String::new(), success: true, exit_code: Some(0) },
+        }]);
+        let result = apply_client_setup(&paths, &store, &runner, ClientSetupInput {
+            paired_server: "mac-mini".into(), server_ssh_user: "devuser".into(), sync_roots: vec![],
+        });
+        assert_eq!(result.is_ok(), accepted, "{stdout:?}");
+        if accepted {
+            assert_eq!(store.load_config().unwrap().client.unwrap().server_etterminal_path.as_deref(), Some("/opt/homebrew/bin/etterminal"));
+        } else {
+            assert!(!paths.config_file.exists());
+        }
     }
 }
 
