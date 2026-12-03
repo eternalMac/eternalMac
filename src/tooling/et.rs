@@ -1,5 +1,6 @@
 pub const SESSION_LIST_BEGIN_MARKER: &str = "__ETERNALMAC_SESSIONS_BEGIN__";
 pub const SESSION_LIST_END_MARKER: &str = "__ETERNALMAC_SESSIONS_END__";
+pub const SESSION_LIST_STATUS_MARKER: &str = "__ETERNALMAC_SESSIONS_STATUS__:";
 
 fn quote_shell_arg(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
@@ -53,8 +54,8 @@ pub fn build_list_sessions_args_with_options(
     server_etterminal_path: Option<&str>,
 ) -> Vec<String> {
     let command = format!(
-        "printf '{}\\n'; tmux list-sessions -F '#S'; printf '{}\\n'; exit",
-        SESSION_LIST_BEGIN_MARKER, SESSION_LIST_END_MARKER
+        "printf '{}\\n'; tmux list-sessions -F '#S'; result=$?; printf '{}%s\\n' \"$result\"; printf '{}\\n'; exit \"$result\"",
+        SESSION_LIST_BEGIN_MARKER, SESSION_LIST_STATUS_MARKER, SESSION_LIST_END_MARKER
     );
     build_remote_command_args_with_options(
         server,

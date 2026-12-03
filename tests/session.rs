@@ -179,13 +179,48 @@ fn session_list_runs_tmux_list_and_parses_output() {
 }
 
 #[test]
+fn remote_session_list_rejects_truncated_ambiguous_or_failed_frames() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let store = Store::new(Paths::new(tempdir.path().to_path_buf()));
+    save_config(&store, None, Some(vec![]));
+    let begin = "__ETERNALMAC_SESSIONS_BEGIN__";
+    let end = "__ETERNALMAC_SESSIONS_END__";
+    for stdout in [
+        String::new(),
+        format!("{begin}\ndefault\n"),
+        format!("{end}\n"),
+        format!("{begin}\n{end}\n"),
+        format!("{begin}\n__ETERNALMAC_SESSIONS_STATUS__:1\n{end}\n"),
+        format!("{begin}\n__ETERNALMAC_SESSIONS_STATUS__:invalid\n{end}\n"),
+        format!("{begin}\n{begin}\n__ETERNALMAC_SESSIONS_STATUS__:0\n{end}\n"),
+    ] {
+        assert!(
+            list_with(&store, &FakeRunner::success(&stdout)).is_err(),
+            "{stdout:?}"
+        );
+    }
+}
+
+#[test]
+fn remote_session_list_command_preserves_tmux_failure_status() {
+    let args = eternalmac::tooling::et::build_list_sessions_args("unused");
+    let script = format!("tmux() {{ return 23; }}; {}", args.last().unwrap());
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-c", &script])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(23));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("__ETERNALMAC_SESSIONS_STATUS__:23"));
+}
+
+#[test]
 fn session_list_uses_et_against_paired_server_when_client_config_exists() {
     let tempdir = tempfile::tempdir().unwrap();
     let paths = Paths::new(tempdir.path().to_path_buf());
     let store = Store::new(paths);
     save_config(&store, None, Some(vec![]));
     let runner = FakeRunner::success(
-        "prompt echo\n__ETERNALMAC_SESSIONS_BEGIN__\ndefault\npairing\n__ETERNALMAC_SESSIONS_END__\nSession terminated\n",
+        "prompt echo\n__ETERNALMAC_SESSIONS_BEGIN__\ndefault\npairing\n__ETERNALMAC_SESSIONS_STATUS__:0\n__ETERNALMAC_SESSIONS_END__\nSession terminated\n",
     );
 
     let sessions = list_with(&store, &runner).unwrap();
@@ -198,7 +233,7 @@ fn session_list_uses_et_against_paired_server_when_client_config_exists() {
             "et".into(),
             build_remote_command_args(
                 "mac-mini",
-                "printf '__ETERNALMAC_SESSIONS_BEGIN__\\n'; tmux list-sessions -F '#S'; printf '__ETERNALMAC_SESSIONS_END__\\n'; exit"
+                "printf '__ETERNALMAC_SESSIONS_BEGIN__\\n'; tmux list-sessions -F '#S'; result=$?; printf '__ETERNALMAC_SESSIONS_STATUS__:%s\\n' \"$result\"; printf '__ETERNALMAC_SESSIONS_END__\\n'; exit \"$result\""
             )
         )]
     );
@@ -216,7 +251,7 @@ fn session_list_uses_persisted_terminal_path() {
         "/opt/homebrew/bin/etterminal",
     );
     let runner = FakeRunner::success(
-        "prompt echo\n__ETERNALMAC_SESSIONS_BEGIN__\ndefault\npairing\n__ETERNALMAC_SESSIONS_END__\nSession terminated\n",
+        "prompt echo\n__ETERNALMAC_SESSIONS_BEGIN__\ndefault\npairing\n__ETERNALMAC_SESSIONS_STATUS__:0\n__ETERNALMAC_SESSIONS_END__\nSession terminated\n",
     );
 
     let sessions = list_with(&store, &runner).unwrap();
@@ -231,7 +266,7 @@ fn session_list_uses_persisted_terminal_path() {
                 "mac-mini",
                 Some("devuser"),
                 Some("/opt/homebrew/bin/etterminal"),
-                "printf '__ETERNALMAC_SESSIONS_BEGIN__\\n'; tmux list-sessions -F '#S'; printf '__ETERNALMAC_SESSIONS_END__\\n'; exit"
+                "printf '__ETERNALMAC_SESSIONS_BEGIN__\\n'; tmux list-sessions -F '#S'; result=$?; printf '__ETERNALMAC_SESSIONS_STATUS__:%s\\n' \"$result\"; printf '__ETERNALMAC_SESSIONS_END__\\n'; exit \"$result\""
             )
         )]
     );

@@ -8,7 +8,7 @@ use crate::session::service;
 use crate::tooling::et::{
     build_list_sessions_args_with_options as build_remote_list_sessions_args,
     build_new_session_args_with_options as build_remote_new_session_args,
-    SESSION_LIST_BEGIN_MARKER, SESSION_LIST_END_MARKER,
+    SESSION_LIST_BEGIN_MARKER, SESSION_LIST_END_MARKER, SESSION_LIST_STATUS_MARKER,
 };
 use crate::tooling::tmux::{list_sessions_args, new_session_args, parse_sessions};
 
@@ -48,25 +48,62 @@ fn execution_target(config: &Config) -> Result<SessionExecutionTarget<'_>> {
     ))
 }
 
-fn parse_marked_remote_sessions(stdout: &str) -> Vec<String> {
+fn parse_marked_remote_sessions(stdout: &str) -> Result<Vec<String>> {
     let mut collecting = false;
+    let mut started = false;
+    let mut finished = false;
+    let mut exit_status = None;
     let mut sessions = Vec::new();
 
     for line in stdout.lines().map(str::trim) {
         if line == SESSION_LIST_BEGIN_MARKER {
+            if started {
+                return Err(anyhow!("remote session list returned duplicate frames"));
+            }
+            started = true;
             collecting = true;
-            sessions.clear();
             continue;
         }
         if line == SESSION_LIST_END_MARKER {
-            break;
+            if !collecting {
+                return Err(anyhow!(
+                    "remote session list returned an unexpected end marker"
+                ));
+            }
+            finished = true;
+            collecting = false;
+            continue;
         }
         if collecting && !line.is_empty() {
-            sessions.push(line.to_string());
+            if exit_status.is_some() {
+                return Err(anyhow!(
+                    "remote session list returned data after its exit status"
+                ));
+            }
+            if let Some(status) = line.strip_prefix(SESSION_LIST_STATUS_MARKER) {
+                exit_status = Some(
+                    status
+                        .parse::<i32>()
+                        .context("invalid remote tmux exit status")?,
+                );
+            } else {
+                sessions.push(line.to_string());
+            }
         }
     }
 
-    sessions
+    if !finished {
+        return Err(anyhow!(
+            "remote session list output is incomplete; retry the connection"
+        ));
+    }
+    let status = exit_status.context("remote session list omitted the tmux exit status")?;
+    if status != 0 {
+        return Err(anyhow!(
+            "remote tmux session list failed with exit status {status}"
+        ));
+    }
+    Ok(sessions)
 }
 
 pub fn list_with<R: Runner>(store: &Store, runner: &R) -> Result<Vec<String>> {
@@ -89,7 +126,7 @@ pub fn list_with<R: Runner>(store: &Store, runner: &R) -> Result<Vec<String>> {
                 "et",
                 &build_remote_list_sessions_args(server, server_ssh_user, server_etterminal_path),
             )?;
-            Ok(parse_marked_remote_sessions(&output.stdout))
+            parse_marked_remote_sessions(&output.stdout)
         }
     }
 }
