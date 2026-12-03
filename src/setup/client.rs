@@ -150,6 +150,17 @@ fn has_matching_existing_sync(
     existing_syncs: &[ListedSession],
     root: &SyncRootInput,
 ) -> Result<bool> {
+    if let Some(session) = existing_syncs.iter().find(|session| {
+        session.name != root.name
+            && session.alpha_url.as_deref() == Some(root.local.as_str())
+            && session.beta_url.as_deref() == Some(root.remote.as_str())
+    }) {
+        bail!(
+            "another Mutagen session ({}) already uses the endpoints requested for `{}`",
+            session.identifier.as_deref().unwrap_or(&session.name),
+            root.name
+        );
+    }
     let matching_name = existing_syncs
         .iter()
         .filter(|session| session.name == root.name)
@@ -568,6 +579,16 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
                     label: pair.label.clone(),
                 });
             }
+        }
+    }
+
+    let mut endpoints = BTreeMap::new();
+    for root in &input.sync_roots {
+        if let Some(other) = endpoints.insert((&root.local, &root.remote), &root.name) {
+            bail!(
+                "sync roots `{other}` and `{}` request the same endpoints; keep a single name",
+                root.name
+            );
         }
     }
 

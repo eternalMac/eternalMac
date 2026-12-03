@@ -599,3 +599,46 @@ fn failed_external_creation_leaves_a_retryable_saved_pair() {
         .iter()
         .any(|(_, args)| args.get(1).map(String::as_str) == Some("create")));
 }
+
+#[test]
+fn sync_add_rejects_the_same_endpoints_under_a_different_name() {
+    for saved in [true, false] {
+        let temporary = tempfile::tempdir().unwrap();
+        let paths = Paths::new(temporary.path().to_path_buf());
+        let store = Store::new(paths.clone());
+        save_client_config(
+            &store,
+            if saved {
+                vec![existing_dotsync_pair()]
+            } else {
+                vec![]
+            },
+        );
+        let before = std::fs::read(&paths.config_file).unwrap();
+        let runner = FakeRunner::success(EXISTING_DOTSYNC);
+        let error = add_with(
+            &store,
+            &runner,
+            "another-name",
+            "/Users/me/.codex",
+            "~/.codex",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("endpoints"));
+        assert_eq!(std::fs::read(&paths.config_file).unwrap(), before);
+        assert!(!runner
+            .calls
+            .borrow()
+            .iter()
+            .any(|(_, args)| args.get(1).map(String::as_str) == Some("create")));
+    }
+}
+
+#[test]
+fn mutagen_listing_retains_unnamed_sessions_for_endpoint_conflict_checks() {
+    let listing = format!("{EXISTING_DOTSYNC}----------------\nIdentifier: sync_unnamed\nAlpha:\n URL: /other\nBeta:\n URL: mac-mini:~/other\nStatus: Watching for changes\n----------------\n");
+    let sessions = eternalmac::tooling::mutagen::parse_list_output(&listing);
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(sessions[1].identifier.as_deref(), Some("sync_unnamed"));
+    assert_eq!(sessions[1].alpha_url.as_deref(), Some("/other"));
+}

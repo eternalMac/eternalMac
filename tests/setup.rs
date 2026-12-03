@@ -317,6 +317,39 @@ fn client_setup_rejects_duplicate_or_blank_roots_before_ssh_and_persistence() {
 }
 
 #[test]
+fn client_setup_rejects_two_names_for_the_same_endpoint_pair() {
+    let temporary = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temporary.path().to_path_buf());
+    let store = Store::new(paths.clone());
+    let roots = ["one", "two"]
+        .into_iter()
+        .map(|name| SyncRootInput {
+            name: name.into(),
+            local: "/Users/me/project".into(),
+            remote: "mac-mini:~/project".into(),
+            ignore_paths: vec![],
+            kind: None,
+            label: None,
+        })
+        .collect();
+    let runner = FakeRunner::default();
+    let error = apply_client_setup(
+        &paths,
+        &store,
+        &runner,
+        ClientSetupInput {
+            paired_server: "mac-mini".into(),
+            server_ssh_user: "devuser".into(),
+            sync_roots: roots,
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("endpoints"));
+    assert!(!paths.config_file.exists());
+    assert!(!paths.ssh_dir.exists());
+}
+
+#[test]
 fn client_setup_stops_at_preflight_when_tailscale_is_not_running() {
     for backend in ["NeedsLogin", "Stopped", "Starting"] {
         let temporary = tempfile::tempdir().unwrap();

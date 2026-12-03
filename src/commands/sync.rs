@@ -94,6 +94,17 @@ pub fn add_with_ignores<R: Runner>(
         .sync_pairs
         .iter()
         .position(|existing| existing.name == sync_pair.name);
+    for existing in &client.sync_pairs {
+        if existing.name != name
+            && normalize_local_path(&existing.local, store.home_dir(), &cwd)? == sync_pair.local
+            && existing.remote == sync_pair.remote
+        {
+            return Err(anyhow!(
+                "sync `{}` already uses these endpoints; reuse that name instead",
+                existing.name
+            ));
+        }
+    }
     if client
         .sync_pairs
         .iter()
@@ -123,6 +134,16 @@ pub fn add_with_ignores<R: Runner>(
 
     let listing = run_checked(runner, "mutagen", &list_args())?;
     let live = parse_list_output(&listing.stdout);
+    if let Some(existing) = live.iter().find(|session| {
+        session.name != name
+            && session.alpha_url.as_deref() == Some(sync_pair.local.as_str())
+            && session.beta_url.as_deref() == Some(sync_pair.remote.as_str())
+    }) {
+        return Err(anyhow!(
+            "another Mutagen session ({}) already uses these endpoints",
+            existing.identifier.as_deref().unwrap_or(&existing.name)
+        ));
+    }
     let mut matching = live.iter().filter(|session| session.name == name);
     if let Some(existing) = matching.next() {
         if matching.next().is_some() {

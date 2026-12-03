@@ -63,6 +63,11 @@ pub fn parse_list_output(output: &str) -> Vec<ListedSession> {
             section = None;
             continue;
         }
+        if line.len() >= 3 && line.chars().all(|character| character == '-') {
+            push_if_complete(&mut sessions, &mut current);
+            section = None;
+            continue;
+        }
 
         if let Some(name) = line.strip_prefix("Name:") {
             push_if_complete(&mut sessions, &mut current);
@@ -77,6 +82,15 @@ pub fn parse_list_output(output: &str) -> Vec<ListedSession> {
             continue;
         }
 
+        if current.is_none() && line.starts_with("Identifier:") {
+            current = Some(ListedSession {
+                name: String::new(),
+                identifier: None,
+                alpha_url: None,
+                beta_url: None,
+                status: None,
+            });
+        }
         let Some(session) = current.as_mut() else {
             continue;
         };
