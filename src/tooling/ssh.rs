@@ -96,12 +96,17 @@ pub fn render_managed_host_block(
     server_user: &str,
     identity_file: &str,
 ) -> String {
+    // OpenSSH parses quoted arguments and then expands percent tokens in paths.
+    let identity_file = identity_file
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%");
     format!(
         "# >>> eternalmac {server_host} >>>\n\
 Host {server_host}\n\
   HostName {server_host}\n\
   User {server_user}\n\
-  IdentityFile {identity_file}\n\
+  IdentityFile \"{identity_file}\"\n\
   IdentitiesOnly yes\n\
   PreferredAuthentications publickey\n\
 # <<< eternalmac {server_host} <<<\n"

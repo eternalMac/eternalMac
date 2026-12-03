@@ -158,9 +158,43 @@ fn managed_host_block_renders_expected_ssh_config() {
     assert!(block.contains("Host mac-mini.example.ts.net"));
     assert!(block.contains("User devuser"));
     assert!(block.contains(
-        "IdentityFile /Users/me/.ssh/eternalmac_devuser_mac_mini_example_ts_net_ed25519"
+        "IdentityFile \"/Users/me/.ssh/eternalmac_devuser_mac_mini_example_ts_net_ed25519\""
     ));
     assert!(block.contains("IdentitiesOnly yes"));
+}
+
+#[test]
+fn managed_identity_path_survives_openssh_config_parsing() {
+    let temporary = tempfile::tempdir().unwrap();
+    let config_path = temporary.path().join("ssh_config");
+    let identity = "/Users/Some User/.ssh/a \"quoted\" \\key";
+    std::fs::write(
+        &config_path,
+        render_managed_host_block("server.ts.net", "devuser", identity),
+    )
+    .unwrap();
+    let output = std::process::Command::new("/usr/bin/ssh")
+        .arg("-G")
+        .arg("-F")
+        .arg(config_path)
+        .arg("server.ts.net")
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line == format!("identityfile {identity}")));
+}
+
+#[test]
+fn managed_identity_path_does_not_expand_percent_tokens() {
+    let block = render_managed_host_block("server.ts.net", "devuser", "/Users/a%h/.ssh/key");
+    assert!(block.contains("IdentityFile \"/Users/a%%h/.ssh/key\""));
 }
 
 #[test]
