@@ -16,6 +16,53 @@ fn current_unix_seconds() -> i64 {
 }
 
 #[test]
+fn status_never_reports_healthy_without_a_valid_daemon_heartbeat() {
+    let now = current_unix_seconds();
+    for (daemon_healthy, timestamp, expected_healthy) in [
+        (true, now, true),
+        (true, now - 120, false),
+        (true, 0, false),
+        (true, -1, false),
+        (true, now + 3600, false),
+        (true, i64::MAX, false),
+        (true, i64::MIN, false),
+        (false, now, false),
+    ] {
+        let snapshot = StatusSnapshot {
+            config: Config {
+                role: Role::Server,
+                server: None,
+                client: None,
+                session: SessionConfig { auto_attach: true },
+            },
+            state: State {
+                role: Role::Server,
+                tailscale_ok: true,
+                server_reachable: true,
+                healthy: true,
+                summary: "cached result".into(),
+                tailscale_dns: None,
+                daemon_healthy,
+                daemon_heartbeat_unix: timestamp,
+                default_session_present: true,
+                known_sessions: vec!["default".into()],
+                syncs: vec![],
+            },
+        };
+        let rendered = render_summary(&snapshot);
+        assert_eq!(
+            rendered.lines().any(|line| line == "healthy: yes"),
+            expected_healthy,
+            "{daemon_healthy} {timestamp}"
+        );
+        assert_eq!(
+            rendered.lines().any(|line| line == "daemon healthy: yes"),
+            expected_healthy
+        );
+    }
+}
+
+#[test]
 fn status_fails_with_setup_guidance_when_unconfigured() {
     let tempdir = tempfile::tempdir().unwrap();
 

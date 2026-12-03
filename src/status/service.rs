@@ -47,9 +47,9 @@ pub fn load(store: &Store) -> Result<StatusLoad> {
 }
 
 pub fn render_summary(snapshot: &StatusSnapshot) -> String {
-    let daemon_heartbeat_stale = daemon_heartbeat_stale(&snapshot.state).unwrap_or(false);
+    let daemon_heartbeat_stale = daemon_heartbeat_stale(&snapshot.state).unwrap_or(true);
     let effective_daemon_healthy = snapshot.state.daemon_healthy && !daemon_heartbeat_stale;
-    let effective_healthy = snapshot.state.healthy && !daemon_heartbeat_stale;
+    let effective_healthy = snapshot.state.healthy && effective_daemon_healthy;
     let summary = if daemon_heartbeat_stale {
         format!("{}; daemon heartbeat stale", snapshot.state.summary)
     } else {
@@ -167,12 +167,16 @@ fn roles_match(config_role: &Role, state_role: &Role) -> bool {
 }
 
 pub fn daemon_heartbeat_stale(state: &State) -> Result<bool> {
-    if !state.daemon_healthy || state.daemon_heartbeat_unix <= 0 {
+    if !state.daemon_healthy {
         return Ok(false);
+    }
+    if state.daemon_heartbeat_unix <= 0 {
+        return Ok(true);
     }
 
     let now = current_unix_seconds()?;
-    Ok(now - state.daemon_heartbeat_unix > DAEMON_HEARTBEAT_STALE_AFTER_SECONDS)
+    let age = now.checked_sub(state.daemon_heartbeat_unix);
+    Ok(!age.is_some_and(|age| (0..=DAEMON_HEARTBEAT_STALE_AFTER_SECONDS).contains(&age)))
 }
 
 fn current_unix_seconds() -> Result<i64> {
