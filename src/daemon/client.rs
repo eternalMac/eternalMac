@@ -121,7 +121,7 @@ fn sync_status(
         return "missing".into();
     }
 
-    if entry.status.as_deref().is_some_and(status_is_active) {
+    if !entry.has_problems && entry.status.as_deref().is_some_and(status_is_active) {
         return "active".into();
     }
 

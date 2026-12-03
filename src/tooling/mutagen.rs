@@ -60,6 +60,7 @@ pub struct ListedSession {
     pub alpha_url: Option<String>,
     pub beta_url: Option<String>,
     pub status: Option<String>,
+    pub has_problems: bool,
 }
 
 pub fn build_create_args(name: &str, local: &str, remote: &str) -> Vec<String> {
@@ -136,6 +137,7 @@ pub fn parse_list_output(output: &str) -> Vec<ListedSession> {
                 alpha_url: None,
                 beta_url: None,
                 status: None,
+                has_problems: false,
             });
             section = None;
             continue;
@@ -148,11 +150,28 @@ pub fn parse_list_output(output: &str) -> Vec<ListedSession> {
                 alpha_url: None,
                 beta_url: None,
                 status: None,
+                has_problems: false,
             });
         }
         let Some(session) = current.as_mut() else {
             continue;
         };
+
+        // These diagnostics are independent of Status: a session may be
+        // watching for changes while some of its files cannot synchronize.
+        if ["Scan problems:", "Transition problems:", "Conflicts:"]
+            .iter()
+            .any(|prefix| {
+                line.strip_prefix(prefix)
+                    .is_some_and(|value| value.trim() != "0")
+            })
+            || line
+                .strip_prefix("Last error:")
+                .is_some_and(|value| !value.trim().is_empty())
+        {
+            session.has_problems = true;
+            continue;
+        }
 
         if let Some(identifier) = line.strip_prefix("Identifier:") {
             session.identifier = Some(identifier.trim().to_string());

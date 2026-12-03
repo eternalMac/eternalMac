@@ -1029,11 +1029,18 @@ fn server_run_once_treats_tmux_no_server_as_empty_and_reconciles() {
 }
 
 #[test]
-fn client_run_once_marks_transient_sync_status_as_degraded() {
-    let tempdir = tempfile::tempdir().unwrap();
-    let paths = Paths::new(tempdir.path().to_path_buf());
-    let store = Store::new(paths.clone());
-    let runner = FakeRunner::default()
+fn client_run_once_marks_transient_or_failed_sync_as_degraded() {
+    for diagnostic in [
+        "Status: reconnecting",
+        "Scan problems: 1\nStatus: Watching for changes",
+        "Transition problems: 2\nStatus: Watching for changes",
+        "Conflicts: 1\nStatus: Watching for changes",
+        "Last error: permission denied\nStatus: Watching for changes",
+    ] {
+        let tempdir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tempdir.path().to_path_buf());
+        let store = Store::new(paths.clone());
+        let runner = FakeRunner::default()
         .with_response(
             "tailscale",
             status_args(),
@@ -1050,42 +1057,43 @@ fn client_run_once_marks_transient_sync_status_as_degraded() {
             "mutagen",
             list_args(),
             Output {
-                stdout: "Name: project\nIdentifier: sync_project\nLabels: None\nAlpha:\n    URL: /Users/me/project\n    Connection state: Connected\nBeta:\n    URL: mac-mini.example.ts.net:~/project\n    Connection state: Connected\nStatus: reconnecting\n".into(),
+                stdout: format!("Name: project\nIdentifier: sync_project\nLabels: None\nAlpha:\n    URL: /Users/me/project\n    Connection state: Connected\nBeta:\n    URL: mac-mini.example.ts.net:~/project\n    Connection state: Connected\n{diagnostic}\n"),
                 stderr: String::new(),
                 success: true,
                 exit_code: Some(0),
             },
         );
 
-    store
-        .save_config(&Config {
-            role: Role::Client,
-            server: None,
-            client: Some(ClientConfig {
-                paired_server: "mac-mini.example.ts.net".into(),
-                server_ssh_user: None,
-                server_etterminal_path: None,
-                pinned: vec![],
-                sync_pairs: vec![SyncPairConfig {
-                    name: "project".into(),
-                    local: "/Users/me/project".into(),
-                    remote: "mac-mini.example.ts.net:~/project".into(),
-                    mode: "two-way-resolved".into(),
-                    ignore_paths: vec![],
-                    kind: None,
-                    label: None,
-                }],
-            }),
-            session: SessionConfig { auto_attach: true },
-        })
-        .unwrap();
+        store
+            .save_config(&Config {
+                role: Role::Client,
+                server: None,
+                client: Some(ClientConfig {
+                    paired_server: "mac-mini.example.ts.net".into(),
+                    server_ssh_user: None,
+                    server_etterminal_path: None,
+                    pinned: vec![],
+                    sync_pairs: vec![SyncPairConfig {
+                        name: "project".into(),
+                        local: "/Users/me/project".into(),
+                        remote: "mac-mini.example.ts.net:~/project".into(),
+                        mode: "two-way-resolved".into(),
+                        ignore_paths: vec![],
+                        kind: None,
+                        label: None,
+                    }],
+                }),
+                session: SessionConfig { auto_attach: true },
+            })
+            .unwrap();
 
-    eternalmac::daemon::client::run_once(&paths, &store, &runner).unwrap();
+        eternalmac::daemon::client::run_once(&paths, &store, &runner).unwrap();
 
-    let state = store.load_state().unwrap();
-    assert!(!state.healthy);
-    assert_eq!(state.syncs.len(), 1);
-    assert_eq!(state.syncs[0].name, "project");
-    assert_eq!(state.syncs[0].status, "degraded");
-    assert_eq!(state.summary, "client daemon degraded");
+        let state = store.load_state().unwrap();
+        assert!(!state.healthy);
+        assert_eq!(state.syncs.len(), 1);
+        assert_eq!(state.syncs[0].name, "project");
+        assert_eq!(state.syncs[0].status, "degraded");
+        assert_eq!(state.summary, "client daemon degraded");
+    }
 }

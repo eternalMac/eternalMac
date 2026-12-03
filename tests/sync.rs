@@ -677,6 +677,22 @@ fn mutagen_listing_retains_unnamed_sessions_for_endpoint_conflict_checks() {
 }
 
 #[test]
+fn mutagen_listing_keeps_problem_diagnostics_with_the_correct_session() {
+    for diagnostic in [
+        "Scan problems: 1",
+        "Transition problems: 2",
+        "Conflicts: 1",
+        "Last error: permission denied",
+    ] {
+        let listing = format!("Name: broken\nIdentifier: sync_broken\nAlpha:\n URL: /broken\n {diagnostic}\nStatus: Watching for changes\n----------------\nName: clean\nIdentifier: sync_clean\nStatus: Watching for changes\n");
+        let sessions = eternalmac::tooling::mutagen::parse_list_output(&listing);
+        assert_eq!(sessions.len(), 2);
+        assert!(sessions[0].has_problems, "{diagnostic}");
+        assert!(!sessions[1].has_problems, "{diagnostic}");
+    }
+}
+
+#[test]
 fn reuse_requires_live_mode_and_ordered_ignore_rules() {
     use eternalmac::tooling::mutagen::verify_live_configuration;
     for (mode, rules, accepted) in [
