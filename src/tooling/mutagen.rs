@@ -82,7 +82,13 @@ pub fn build_create_args_with_ignores(
     ];
     for ignore_path in ignore_paths {
         args.push("--ignore".into());
-        args.push(ignore_path.clone());
+        // Mutagen's StringSlice flag parses each argument as CSV, even when
+        // passed directly without a shell. Keep a pattern as a single field.
+        args.push(if ignore_path.contains([',', '"', '\n', '\r']) {
+            format!("\"{}\"", ignore_path.replace('"', "\"\""))
+        } else {
+            ignore_path.clone()
+        });
     }
     args.push(local.into());
     args.push(remote.into());

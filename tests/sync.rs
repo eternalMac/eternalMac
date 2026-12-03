@@ -205,6 +205,22 @@ fn mutagen_create_args_with_ignores_insert_repeated_ignore_flags_before_endpoint
 }
 
 #[test]
+fn mutagen_ignore_arguments_preserve_literal_commas_and_quotes() {
+    let args = build_create_args_with_ignores(
+        "project",
+        "/local",
+        "server:~/remote",
+        &["secret,backup".into(), "dev\"key".into(), "ordinary".into()],
+    );
+    let values = args
+        .windows(2)
+        .filter(|pair| pair[0] == "--ignore")
+        .map(|pair| pair[1].as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(values, ["\"secret,backup\"", "\"dev\"\"key\"", "ordinary"]);
+}
+
+#[test]
 fn sync_pair_uses_the_same_mode_as_mutagen_create_args() {
     let pair = build_pair("project", "/Users/me/src/project", "~/remote/project", None);
     let args = build_create_args("project", "/Users/me/src/project", "~/remote/project");
