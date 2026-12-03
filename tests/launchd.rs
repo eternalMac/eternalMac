@@ -98,3 +98,32 @@ fn plist_render_neutralizes_structure_breakout_in_program_arguments() {
     ));
     assert!(!xml.contains("</string><key>Injected</key>"));
 }
+#[test]
+fn launch_agent_executable_survives_homebrew_version_cleanup() {
+    use eternalmac::platform::launchd::stable_executable_path;
+    use std::path::Path;
+    for (current, expected) in [
+        (
+            "/opt/homebrew/Cellar/eternalmac/0.2.1/bin/eternalMac",
+            "/opt/homebrew/opt/eternalmac/bin/eternalMac",
+        ),
+        (
+            "/usr/local/Cellar/eternalmac/0.2.1/bin/eternalMac",
+            "/usr/local/opt/eternalmac/bin/eternalMac",
+        ),
+        (
+            "/work/target/debug/eternalMac",
+            "/work/target/debug/eternalMac",
+        ),
+        ("/Users/me/bin/eternalMac", "/Users/me/bin/eternalMac"),
+        (
+            "/tmp/Cellar/other/1/bin/eternalMac",
+            "/tmp/Cellar/other/1/bin/eternalMac",
+        ),
+    ] {
+        assert_eq!(
+            stable_executable_path(Path::new(current)),
+            Path::new(expected)
+        );
+    }
+}

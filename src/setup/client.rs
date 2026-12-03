@@ -10,7 +10,7 @@ use crate::app::paths::Paths;
 use crate::config::store::Store;
 use crate::model::config::{ClientConfig, Config, Role, SessionConfig, SyncPairConfig};
 use crate::model::state::{State, SyncPairState};
-use crate::platform::launchd::{write_plist, Definition};
+use crate::platform::launchd::{current_executable_path, write_plist, Definition};
 use crate::process::runner::{Output, Runner};
 use crate::sync::service::normalize_local_path;
 use crate::tooling::brew::{install_cask_args, install_formula_args, tap_args};
@@ -181,13 +181,6 @@ fn has_matching_existing_sync(
         existing.alpha_url.as_deref().unwrap_or("unknown"),
         existing.beta_url.as_deref().unwrap_or("unknown")
     ))
-}
-
-fn current_executable_path() -> Result<String> {
-    Ok(std::env::current_exe()
-        .context("resolving current executable path for client launch agent")?
-        .display()
-        .to_string())
 }
 
 fn verify_server_ssh_port<R: Runner>(runner: &R, server_host: &str) -> Result<()> {

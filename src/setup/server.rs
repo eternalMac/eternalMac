@@ -2,13 +2,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 
 use crate::app::paths::Paths;
 use crate::config::store::Store;
 use crate::model::config::{Config, Role, ServerConfig, SessionConfig};
 use crate::model::state::State;
-use crate::platform::launchd::{write_plist, Definition};
+use crate::platform::launchd::{current_executable_path, write_plist, Definition};
 use crate::process::runner::{command_failed, Output, Runner};
 use crate::tooling::brew::{install_cask_args, install_formula_args, tap_args};
 use crate::tooling::dependencies::{build_dependency_plan, inspect_installed, MUTAGEN_TAP};
@@ -140,13 +140,6 @@ fn resolve_server_dns(status: &TailscaleStatus) -> Result<String> {
             "tailscale dns name is unavailable; finish Tailscale login and rerun `eternalMac setup server`"
         )
     })
-}
-
-fn current_executable_path() -> Result<String> {
-    Ok(std::env::current_exe()
-        .context("resolving current executable path for server launch agent")?
-        .display()
-        .to_string())
 }
 
 fn tmux_list_sessions_failed_without_server(stderr: &str) -> bool {

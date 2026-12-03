@@ -1,8 +1,36 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+
+pub fn stable_executable_path(current: &Path) -> PathBuf {
+    let bin = current.parent();
+    let version = bin.and_then(Path::parent);
+    let formula = version.and_then(Path::parent);
+    let cellar = formula.and_then(Path::parent);
+    if current.file_name().is_some_and(|name| name == "eternalMac")
+        && bin
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == "bin")
+        && formula
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == "eternalmac")
+        && cellar
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == "Cellar")
+    {
+        if let Some(prefix) = cellar.and_then(Path::parent) {
+            return prefix.join("opt/eternalmac/bin/eternalMac");
+        }
+    }
+    current.to_path_buf()
+}
+
+pub fn current_executable_path() -> Result<String> {
+    let current = std::env::current_exe().context("resolving executable for launch agent")?;
+    Ok(stable_executable_path(&current).display().to_string())
+}
 
 #[derive(Debug, Clone)]
 pub struct Definition {
