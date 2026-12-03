@@ -4,7 +4,7 @@ use crate::app::context::AppContext;
 use crate::config::store::Store;
 use crate::model::config::{ClientConfig, SyncPairConfig};
 use crate::process::runner::{command_failed, Output, Runner};
-use crate::sync::service::build_pair;
+use crate::sync::service::{build_pair, normalize_local_path};
 use crate::tooling::mutagen::{build_create_args_with_ignores, list_args, parse_list_output};
 use crate::tooling::ssh::build_sync_destination;
 
@@ -75,8 +75,10 @@ pub fn add_with_ignores<R: Runner>(
     let client = config.client.as_mut().context(
         "sync add requires client config; run `eternalMac setup client` on this machine first",
     )?;
+    let cwd = std::env::current_dir().context("resolving local sync directory")?;
+    let local = normalize_local_path(local, store.home_dir(), &cwd)?;
     let remote = resolve_remote_endpoint(client, remote);
-    let pair = build_pair(name, local, &remote, None);
+    let pair = build_pair(name, &local, &remote, None);
 
     let mut sync_pair = SyncPairConfig {
         name: pair.name,
@@ -103,7 +105,9 @@ pub fn add_with_ignores<R: Runner>(
         ));
     }
     if let Some(existing) = existing_index.and_then(|index| client.sync_pairs.get(index)) {
-        if existing.local != sync_pair.local || existing.remote != sync_pair.remote {
+        if normalize_local_path(&existing.local, store.home_dir(), &cwd)? != sync_pair.local
+            || existing.remote != sync_pair.remote
+        {
             return Err(anyhow!(
                 "sync add found existing pair `{}` with different endpoints; use a different name or remove the existing pair first",
                 sync_pair.name
@@ -113,6 +117,7 @@ pub fn add_with_ignores<R: Runner>(
             return Err(anyhow!("sync `{name}` already has different exclusions or mode; sync add cannot change a running session's configuration"));
         }
         sync_pair = existing.clone();
+        sync_pair.local = local;
     }
 
     let listing = run_checked(runner, "mutagen", &list_args())?;
@@ -129,6 +134,12 @@ pub fn add_with_ignores<R: Runner>(
         }
         if existing_index.is_none() {
             return Err(anyhow!("Mutagen session `{name}` already exists outside this configuration; choose a different name to avoid changing an unmanaged sync"));
+        }
+        if let Some(index) = existing_index {
+            client.sync_pairs[index] = sync_pair.clone();
+            store
+                .save_config(&config)
+                .context("saving normalized sync path")?;
         }
         return Ok(sync_pair);
     }

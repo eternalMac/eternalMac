@@ -77,16 +77,48 @@ fn save_client_config_with_server_user(
 
 #[test]
 fn sync_pair_uses_default_mutagen_mode_when_unspecified() {
-    let pair = build_pair("project", "~/src/project", "~/remote/project", None);
+    let pair = build_pair("project", "/Users/me/src/project", "~/remote/project", None);
     assert_eq!(pair.name, "project");
     assert_eq!(pair.mode, SYNC_MODE_TWO_WAY_RESOLVED);
+}
+
+#[test]
+fn sync_add_persists_an_absolute_local_path_and_keeps_remote_home_syntax() {
+    let temporary = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temporary.path().to_path_buf());
+    let store = Store::new(paths.clone());
+    save_client_config(&store, vec![]);
+    let runner = FakeRunner::success("");
+    let pair = add_with(&store, &runner, "project", "~/src/../project", "~/project").unwrap();
+    assert_eq!(pair.local, paths.home_dir.join("project").to_str().unwrap());
+    assert_eq!(pair.remote, "mac-mini:~/project");
+    assert_eq!(list_with(&store).unwrap()[0].local, pair.local);
+}
+
+#[test]
+fn local_path_normalization_does_not_require_existing_directories() {
+    use eternalmac::sync::service::normalize_local_path;
+    use std::path::Path;
+    for (input, expected) in [
+        ("~/src/../project", "/Users/test/project"),
+        ("./src/../project", "/work/project"),
+        ("../project", "/project"),
+        ("/../../project", "/project"),
+        ("~", "/Users/test"),
+    ] {
+        assert_eq!(
+            normalize_local_path(input, Path::new("/Users/test"), Path::new("/work")).unwrap(),
+            expected
+        );
+    }
+    assert!(normalize_local_path("", Path::new("/Users/test"), Path::new("/work")).is_err());
 }
 
 #[test]
 fn sync_pair_normalizes_mode_case_and_separator() {
     let pair = build_pair(
         "project",
-        "~/src/project",
+        "/Users/me/src/project",
         "~/remote/project",
         Some(" TWO_WAY_RESOLVED "),
     );
@@ -97,7 +129,7 @@ fn sync_pair_normalizes_mode_case_and_separator() {
 fn sync_pair_falls_back_to_default_mode_for_unknown_mode() {
     let pair = build_pair(
         "project",
-        "~/src/project",
+        "/Users/me/src/project",
         "~/remote/project",
         Some("one-way-safe"),
     );
@@ -106,7 +138,7 @@ fn sync_pair_falls_back_to_default_mode_for_unknown_mode() {
 
 #[test]
 fn mutagen_create_args_include_sync_mode_in_order() {
-    let args = build_create_args("project", "~/src/project", "~/remote/project");
+    let args = build_create_args("project", "/Users/me/src/project", "~/remote/project");
     assert_eq!(
         args,
         vec![
@@ -116,7 +148,7 @@ fn mutagen_create_args_include_sync_mode_in_order() {
             "project",
             "--sync-mode",
             "two-way-resolved",
-            "~/src/project",
+            "/Users/me/src/project",
             "~/remote/project",
         ]
         .into_iter()
@@ -158,8 +190,8 @@ fn mutagen_create_args_with_ignores_insert_repeated_ignore_flags_before_endpoint
 
 #[test]
 fn sync_pair_uses_the_same_mode_as_mutagen_create_args() {
-    let pair = build_pair("project", "~/src/project", "~/remote/project", None);
-    let args = build_create_args("project", "~/src/project", "~/remote/project");
+    let pair = build_pair("project", "/Users/me/src/project", "~/remote/project", None);
+    let args = build_create_args("project", "/Users/me/src/project", "~/remote/project");
 
     assert_eq!(pair.mode, SYNC_MODE_TWO_WAY_RESOLVED);
     assert!(args.iter().any(|value| value == SYNC_MODE_TWO_WAY_RESOLVED));
@@ -177,7 +209,7 @@ fn sync_add_runs_mutagen_create_and_persists_pair() {
         &store,
         &runner,
         "project",
-        "~/src/project",
+        "/Users/me/src/project",
         "~/remote/project",
     )
     .unwrap();
@@ -190,7 +222,11 @@ fn sync_add_runs_mutagen_create_and_persists_pair() {
             ("mutagen".into(), list_args()),
             (
                 "mutagen".into(),
-                build_create_args("project", "~/src/project", "mac-mini:~/remote/project")
+                build_create_args(
+                    "project",
+                    "/Users/me/src/project",
+                    "mac-mini:~/remote/project"
+                )
             )
         ]
     );
@@ -216,7 +252,7 @@ fn sync_add_accepts_explicit_ignore_patterns_and_persists_them() {
         &store,
         &runner,
         "project",
-        "~/src/project",
+        "/Users/me/src/project",
         "~/remote/project",
         &[".env".to_string(), "secrets/".to_string()],
     )
@@ -232,7 +268,7 @@ fn sync_add_accepts_explicit_ignore_patterns_and_persists_them() {
                 "mutagen".into(),
                 build_create_args_with_ignores(
                     "project",
-                    "~/src/project",
+                    "/Users/me/src/project",
                     "devuser@mac-mini:~/remote/project",
                     &[".env".to_string(), "secrets/".to_string()]
                 )
@@ -256,7 +292,7 @@ fn sync_add_resolves_bare_remote_path_against_paired_server() {
         &store,
         &runner,
         "project",
-        "~/src/project",
+        "/Users/me/src/project",
         "~/remote/project",
     )
     .unwrap();
@@ -271,7 +307,7 @@ fn sync_add_resolves_bare_remote_path_against_paired_server() {
                 "mutagen".into(),
                 build_create_args(
                     "project",
-                    "~/src/project",
+                    "/Users/me/src/project",
                     "devuser@mac-mini:~/remote/project"
                 )
             )
@@ -294,7 +330,7 @@ fn sync_add_preserves_full_remote_endpoint() {
         &store,
         &runner,
         "project",
-        "~/src/project",
+        "/Users/me/src/project",
         "other@devbox:~/remote/project",
     )
     .unwrap();
@@ -307,7 +343,11 @@ fn sync_add_preserves_full_remote_endpoint() {
             ("mutagen".into(), list_args()),
             (
                 "mutagen".into(),
-                build_create_args("project", "~/src/project", "other@devbox:~/remote/project")
+                build_create_args(
+                    "project",
+                    "/Users/me/src/project",
+                    "other@devbox:~/remote/project"
+                )
             )
         ]
     );
@@ -325,7 +365,7 @@ fn sync_add_returns_clear_error_on_non_zero_exit_without_persisting_pair() {
         &store,
         &runner,
         "project",
-        "~/src/project",
+        "/Users/me/src/project",
         "~/remote/project",
     )
     .unwrap_err();
@@ -346,7 +386,7 @@ fn sync_add_rejects_reusing_a_name_for_different_endpoints() {
         &store,
         vec![SyncPairConfig {
             name: "project".into(),
-            local: "~/src/project".into(),
+            local: "/Users/me/src/project".into(),
             remote: "~/remote/project".into(),
             mode: SYNC_MODE_TWO_WAY_RESOLVED.into(),
             ignore_paths: vec![],
@@ -360,7 +400,7 @@ fn sync_add_rejects_reusing_a_name_for_different_endpoints() {
         &store,
         &runner,
         "project",
-        "~/src/other-project",
+        "/Users/me/src/other-project",
         "~/remote/other-project",
     )
     .unwrap_err();
@@ -369,7 +409,7 @@ fn sync_add_rejects_reusing_a_name_for_different_endpoints() {
     let config = store.load_config().unwrap();
     let saved_pairs = config.client.unwrap().sync_pairs;
     assert_eq!(saved_pairs.len(), 1);
-    assert_eq!(saved_pairs[0].local, "~/src/project");
+    assert_eq!(saved_pairs[0].local, "/Users/me/src/project");
     assert_eq!(saved_pairs[0].remote, "~/remote/project");
 
     let calls = runner.calls.borrow();
@@ -385,7 +425,7 @@ fn sync_list_reads_persisted_sync_pairs_from_config() {
         &store,
         vec![SyncPairConfig {
             name: "project".into(),
-            local: "~/src/project".into(),
+            local: "/Users/me/src/project".into(),
             remote: "~/remote/project".into(),
             mode: SYNC_MODE_TWO_WAY_RESOLVED.into(),
             ignore_paths: vec![],
@@ -398,7 +438,7 @@ fn sync_list_reads_persisted_sync_pairs_from_config() {
 
     assert_eq!(pairs.len(), 1);
     assert_eq!(pairs[0].name, "project");
-    assert_eq!(pairs[0].local, "~/src/project");
+    assert_eq!(pairs[0].local, "/Users/me/src/project");
     assert_eq!(pairs[0].remote, "~/remote/project");
     assert_eq!(pairs[0].mode, SYNC_MODE_TWO_WAY_RESOLVED);
 }

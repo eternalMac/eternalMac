@@ -12,6 +12,7 @@ use crate::model::config::{ClientConfig, Config, Role, SessionConfig, SyncPairCo
 use crate::model::state::{State, SyncPairState};
 use crate::platform::launchd::{write_plist, Definition};
 use crate::process::runner::{Output, Runner};
+use crate::sync::service::normalize_local_path;
 use crate::tooling::brew::{install_cask_args, install_formula_args, tap_args};
 use crate::tooling::dependencies::{build_dependency_plan, inspect_installed, MUTAGEN_TAP};
 use crate::tooling::mutagen::{
@@ -475,12 +476,17 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
     store: &Store,
     runner: &R,
     preflight: ClientPreflight,
-    input: ClientSetupInput,
+    mut input: ClientSetupInput,
 ) -> Result<ClientSetupSummary> {
     validate_ssh_host(&input.paired_server)
         .map_err(|error| anyhow!("invalid paired server: {error}"))?;
     validate_ssh_user(&input.server_ssh_user)
         .map_err(|error| anyhow!("invalid server SSH username: {error}"))?;
+
+    let cwd = std::env::current_dir().context("resolving local sync directory")?;
+    for root in &mut input.sync_roots {
+        root.local = normalize_local_path(&root.local, &paths.home_dir, &cwd)?;
+    }
 
     let tailscale_ok = preflight.tailscale_ok;
     verify_server_ssh_port(runner, &input.paired_server)?;

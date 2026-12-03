@@ -51,6 +51,45 @@ impl Runner for FakeRunner {
 }
 
 #[test]
+fn client_health_matches_legacy_home_paths_to_absolute_mutagen_endpoints() {
+    let temporary = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temporary.path().to_path_buf());
+    let store = Store::new(paths.clone());
+    store
+        .save_config(&Config {
+            role: Role::Client,
+            server: None,
+            client: Some(ClientConfig {
+                paired_server: "mac-mini".into(),
+                server_ssh_user: None,
+                server_etterminal_path: None,
+                pinned: vec![],
+                sync_pairs: vec![SyncPairConfig {
+                    name: "project".into(),
+                    local: "~/project".into(),
+                    remote: "mac-mini:~/project".into(),
+                    mode: "two-way-resolved".into(),
+                    ignore_paths: vec![],
+                    kind: None,
+                    label: None,
+                }],
+            }),
+            session: SessionConfig { auto_attach: true },
+        })
+        .unwrap();
+    let runner = FakeRunner::default()
+        .with_response("tailscale", status_args(), Output {
+            stdout: r#"{"BackendState":"Running"}"#.into(), stderr: String::new(), success: true, exit_code: Some(0),
+        })
+        .with_response("mutagen", list_args(), Output {
+            stdout: format!("Name: project\nAlpha:\n URL: {}\nBeta:\n URL: mac-mini:~/project\nStatus: Watching for changes\n", paths.home_dir.join("project").display()),
+            stderr: String::new(), success: true, exit_code: Some(0),
+        });
+    eternalmac::daemon::client::run_once(&paths, &store, &runner).unwrap();
+    assert_eq!(store.load_state().unwrap().syncs[0].status, "active");
+}
+
+#[test]
 fn server_run_once_refreshes_state_and_marks_daemon_healthy() {
     let tempdir = tempfile::tempdir().unwrap();
     let paths = Paths::new(tempdir.path().to_path_buf());

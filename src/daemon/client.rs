@@ -8,6 +8,7 @@ use crate::model::config::Role;
 use crate::model::config::SyncPairConfig;
 use crate::model::state::{State, SyncPairState};
 use crate::process::runner::{command_failed, Output, Runner};
+use crate::sync::service::normalize_local_path;
 use crate::tooling::et::build_remote_command_args_with_options;
 use crate::tooling::mutagen::{list_args, parse_list_output, ListedSession};
 use crate::tooling::tailscale::{parse_status_json, status_args};
@@ -85,12 +86,25 @@ fn status_is_active(status: &str) -> bool {
     .any(|marker| normalized.contains(marker))
 }
 
-fn sync_status(parsed_syncs: &[ListedSession], sync_pair: &SyncPairConfig) -> String {
+fn sync_status(
+    parsed_syncs: &[ListedSession],
+    sync_pair: &SyncPairConfig,
+    paths: &Paths,
+) -> String {
+    // Older configs may contain a home shortcut. A relative path from an old
+    // invocation has no recoverable working directory; never guess its location.
+    if !std::path::Path::new(&sync_pair.local).is_absolute()
+        && sync_pair.local != "~"
+        && !sync_pair.local.starts_with("~/")
+    {
+        return "missing (rerun setup to resolve the local path)".into();
+    }
+    let local = normalize_local_path(&sync_pair.local, &paths.home_dir, &paths.home_dir).ok();
     let matching_syncs = parsed_syncs
         .iter()
         .filter(|sync| {
             sync.name == sync_pair.name
-                && sync.alpha_url.as_deref() == Some(sync_pair.local.as_str())
+                && sync.alpha_url.as_deref() == local.as_deref()
                 && sync.beta_url.as_deref() == Some(sync_pair.remote.as_str())
         })
         .collect::<Vec<_>>();
@@ -156,7 +170,7 @@ pub fn save_failure_state(store: &Store, error: &anyhow::Error) -> Result<()> {
     Ok(())
 }
 
-pub fn run_once<R: Runner>(_paths: &Paths, store: &Store, runner: &R) -> Result<()> {
+pub fn run_once<R: Runner>(paths: &Paths, store: &Store, runner: &R) -> Result<()> {
     let config = store.load_config()?;
     let client = config
         .client
@@ -183,7 +197,7 @@ pub fn run_once<R: Runner>(_paths: &Paths, store: &Store, runner: &R) -> Result<
             ignore_paths: sync_pair.ignore_paths.clone(),
             kind: sync_pair.kind.clone(),
             label: sync_pair.label.clone(),
-            status: sync_status(&parsed_syncs, sync_pair),
+            status: sync_status(&parsed_syncs, sync_pair, paths),
         })
         .collect::<Vec<_>>();
     let all_syncs_active = syncs.iter().all(|sync| sync.status == "active");

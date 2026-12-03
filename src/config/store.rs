@@ -23,6 +23,10 @@ impl Store {
         Self { paths }
     }
 
+    pub fn home_dir(&self) -> &Path {
+        &self.paths.home_dir
+    }
+
     pub fn save_config(&self, config: &Config) -> Result<()> {
         ensure_private_dir(&self.paths.config_dir)?;
         let serialized = toml::to_string_pretty(config)?;
