@@ -317,6 +317,45 @@ fn client_setup_rejects_duplicate_or_blank_roots_before_ssh_and_persistence() {
 }
 
 #[test]
+fn client_setup_stops_at_preflight_when_tailscale_is_not_running() {
+    for backend in ["NeedsLogin", "Stopped", "Starting"] {
+        let temporary = tempfile::tempdir().unwrap();
+        let paths = Paths::new(temporary.path().to_path_buf());
+        let store = Store::new(paths.clone());
+        let runner = FakeRunner::with_stubs(vec![Stub {
+            program: "tailscale".into(),
+            args: vec!["status".into(), "--json".into()],
+            output: Output {
+                stdout: format!(r#"{{"BackendState":"{backend}"}}"#),
+                stderr: String::new(),
+                success: true,
+                exit_code: Some(0),
+            },
+        }]);
+        let error = apply_client_setup(
+            &paths,
+            &store,
+            &runner,
+            ClientSetupInput {
+                paired_server: "mac-mini".into(),
+                server_ssh_user: "devuser".into(),
+                sync_roots: vec![],
+            },
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains(backend));
+        assert!(error.to_string().contains("Tailscale"));
+        assert!(!paths.ssh_dir.exists());
+        assert!(!paths.config_file.exists());
+        assert!(!runner
+            .calls
+            .borrow()
+            .iter()
+            .any(|(program, _)| matches!(program.as_str(), "nc" | "ssh" | "launchctl")));
+    }
+}
+
+#[test]
 fn server_setup_installs_only_missing_dependencies() {
     let tempdir = tempfile::tempdir().unwrap();
     let paths = Paths::new(tempdir.path().to_path_buf());

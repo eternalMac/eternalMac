@@ -466,9 +466,14 @@ pub(crate) fn preflight_client_setup<R: Runner>(runner: &R) -> Result<ClientPref
     let tailscale_status = run_checked(runner, "tailscale", &tailscale_args)?;
     let parsed_status = parse_status_json(&tailscale_status.stdout)?;
 
-    Ok(ClientPreflight {
-        tailscale_ok: parsed_status.backend_state == "Running",
-    })
+    if parsed_status.backend_state != "Running" {
+        bail!(
+            "Tailscale is not connected (backend state: {}); open Tailscale, sign in, and rerun `eternalMac setup client`",
+            parsed_status.backend_state
+        );
+    }
+
+    Ok(ClientPreflight { tailscale_ok: true })
 }
 
 pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
