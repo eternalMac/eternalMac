@@ -18,6 +18,7 @@ use eternalmac::tooling::tmux::{list_sessions_args, new_session_args};
 struct FakeRunner {
     responses: BTreeMap<(String, Vec<String>), Output>,
     calls: RefCell<Vec<(String, Vec<String>)>>,
+    timeouts: RefCell<Vec<std::time::Duration>>,
 }
 
 impl FakeRunner {
@@ -28,6 +29,16 @@ impl FakeRunner {
 }
 
 impl Runner for FakeRunner {
+    fn run_with_timeout(
+        &self,
+        program: &str,
+        args: &[String],
+        timeout: std::time::Duration,
+    ) -> Result<Output> {
+        self.timeouts.borrow_mut().push(timeout);
+        self.run(program, args)
+    }
+
     fn run(&self, program: &str, args: &[String]) -> Result<Output> {
         self.calls
             .borrow_mut()
@@ -275,6 +286,12 @@ fn server_run_once_refreshes_state_and_marks_daemon_healthy() {
     assert!(state.syncs.is_empty());
 
     let calls = runner.calls.borrow();
+    assert_eq!(runner.timeouts.borrow().len(), calls.len());
+    assert!(runner
+        .timeouts
+        .borrow()
+        .iter()
+        .all(|timeout| !timeout.is_zero() && *timeout <= std::time::Duration::from_secs(15)));
     assert!(calls
         .iter()
         .any(|(program, args)| program == "tailscale" && args == &status_args()));

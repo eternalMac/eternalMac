@@ -1,6 +1,9 @@
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
+use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
 
@@ -15,8 +18,45 @@ pub struct Output {
 pub trait Runner {
     fn run(&self, program: &str, args: &[String]) -> Result<Output>;
 
+    fn run_with_timeout(
+        &self,
+        program: &str,
+        args: &[String],
+        _timeout: Duration,
+    ) -> Result<Output> {
+        self.run(program, args)
+    }
+
     fn run_interactive(&self, program: &str, args: &[String]) -> Result<Output> {
         self.run(program, args)
+    }
+}
+
+/// Applies one budget to all subprocesses in a reconciliation iteration.
+pub struct DeadlineRunner<'a, R> {
+    runner: &'a R,
+    deadline: Instant,
+}
+
+impl<'a, R: Runner> DeadlineRunner<'a, R> {
+    pub fn new(runner: &'a R, budget: Duration) -> Self {
+        Self {
+            runner,
+            deadline: Instant::now() + budget,
+        }
+    }
+}
+
+impl<R: Runner> Runner for DeadlineRunner<'_, R> {
+    fn run(&self, program: &str, args: &[String]) -> Result<Output> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(anyhow!(
+                "daemon iteration deadline exceeded before running {program}"
+            ));
+        }
+        self.runner
+            .run_with_timeout(program, args, remaining.min(Duration::from_secs(15)))
     }
 }
 
@@ -39,6 +79,36 @@ pub fn command_failed(program: &str, args: &[String], output: &Output) -> anyhow
 pub struct SystemRunner;
 
 impl Runner for SystemRunner {
+    fn run_with_timeout(
+        &self,
+        program: &str,
+        args: &[String],
+        timeout: Duration,
+    ) -> Result<Output> {
+        if timeout.is_zero() {
+            return Err(anyhow!("command timed out before starting: {program}"));
+        }
+        let started = Instant::now();
+        for candidate in candidate_program_paths(program) {
+            let child = Command::new(&candidate)
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .process_group(0)
+                .spawn();
+            match child {
+                Ok(child) => {
+                    return capture_with_timeout(child, started, timeout)
+                        .with_context(|| format!("running {program} with a deadline"))
+                }
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) => return Err(error).with_context(|| format!("running {program}")),
+            }
+        }
+        Err(anyhow!("command not found: {program}"))
+    }
+
     fn run(&self, program: &str, args: &[String]) -> Result<Output> {
         let candidates = candidate_program_paths(program);
         let mut last_error = None;
@@ -95,6 +165,102 @@ impl Runner for SystemRunner {
         Err(last_error
             .unwrap_or_else(|| std::io::Error::new(ErrorKind::NotFound, "command not found")))
         .with_context(|| format!("running {program}; searched {searched}"))
+    }
+}
+
+struct ChildGroup {
+    child: Child,
+    completed: bool,
+}
+
+impl Drop for ChildGroup {
+    fn drop(&mut self) {
+        if !self.completed {
+            // The child was spawned in its own process group. Kill descendants
+            // too: they can hold captured pipes open after the parent exits.
+            unsafe {
+                libc::kill(-(self.child.id() as i32), libc::SIGKILL);
+            }
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn set_nonblocking(pipe: &impl AsRawFd) -> std::io::Result<()> {
+    let fd = pipe.as_raw_fd();
+    // The borrowed pipe owns a valid descriptor for both fcntl calls.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn drain_available(pipe: &mut impl Read, captured: &mut Vec<u8>) -> std::io::Result<bool> {
+    let mut buffer = [0; 16 * 1024];
+    // Bound each drain so continuous output cannot starve deadline checks or
+    // the other stream. Cap memory when a misbehaving probe floods its output.
+    for _ in 0..16 {
+        match pipe.read(&mut buffer) {
+            Ok(0) => return Ok(true),
+            Ok(count) => {
+                if captured.len() + count > 8 * 1024 * 1024 {
+                    return Err(std::io::Error::other("command output exceeded 8 MiB"));
+                }
+                captured.extend_from_slice(&buffer[..count]);
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(false),
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}
+
+fn capture_with_timeout(child: Child, started: Instant, timeout: Duration) -> Result<Output> {
+    let mut group = ChildGroup {
+        child,
+        completed: false,
+    };
+    let mut stdout = group
+        .child
+        .stdout
+        .take()
+        .context("opening captured stdout")?;
+    let mut stderr = group
+        .child
+        .stderr
+        .take()
+        .context("opening captured stderr")?;
+    set_nonblocking(&stdout)?;
+    set_nonblocking(&stderr)?;
+    let (mut captured_stdout, mut captured_stderr) = (Vec::new(), Vec::new());
+    let mut status = None;
+    loop {
+        if started.elapsed() >= timeout {
+            return Err(anyhow!(
+                "command timed out after {:.1} seconds",
+                timeout.as_secs_f64()
+            ));
+        }
+        let stdout_done = drain_available(&mut stdout, &mut captured_stdout)?;
+        let stderr_done = drain_available(&mut stderr, &mut captured_stderr)?;
+        if status.is_none() {
+            status = group.child.try_wait()?;
+        }
+        if let Some(status) = status.filter(|_| stdout_done && stderr_done) {
+            group.completed = true;
+            return Ok(Output {
+                stdout: String::from_utf8_lossy(&captured_stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&captured_stderr).into_owned(),
+                success: status.success(),
+                exit_code: status.code(),
+            });
+        }
+        std::thread::sleep(
+            Duration::from_millis(10).min(timeout.saturating_sub(started.elapsed())),
+        );
     }
 }
 

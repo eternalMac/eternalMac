@@ -1,4 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, Context, Result};
 
@@ -7,7 +7,7 @@ use crate::config::store::Store;
 use crate::model::config::Role;
 use crate::model::config::SyncPairConfig;
 use crate::model::state::{State, SyncPairState};
-use crate::process::runner::{command_failed, Output, Runner};
+use crate::process::runner::{command_failed, DeadlineRunner, Output, Runner};
 use crate::sync::service::normalize_local_path;
 use crate::tooling::et::{
     build_ensure_sessions_args_with_options, build_remote_command_args_with_options,
@@ -159,7 +159,7 @@ pub fn save_failure_state(store: &Store, error: &anyhow::Error) -> Result<()> {
         tailscale_ok: false,
         server_reachable: false,
         healthy: false,
-        summary: format!("client daemon degraded: {error}"),
+        summary: format!("client daemon degraded: {error:#}"),
         tailscale_dns: existing_state
             .as_ref()
             .and_then(|state| state.tailscale_dns.clone()),
@@ -174,6 +174,7 @@ pub fn save_failure_state(store: &Store, error: &anyhow::Error) -> Result<()> {
 }
 
 pub fn run_once<R: Runner>(paths: &Paths, store: &Store, runner: &R) -> Result<()> {
+    let runner = &DeadlineRunner::new(runner, Duration::from_secs(20));
     let config = store.load_config()?;
     let client = config
         .client

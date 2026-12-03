@@ -1,4 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, Context, Result};
 
@@ -6,7 +6,7 @@ use crate::app::paths::Paths;
 use crate::config::store::Store;
 use crate::model::config::Role;
 use crate::model::state::State;
-use crate::process::runner::{Output, Runner};
+use crate::process::runner::{DeadlineRunner, Output, Runner};
 use crate::tooling::tailscale::{parse_status_json, status_args};
 use crate::tooling::tmux::{list_sessions_args, new_session_args, parse_sessions};
 
@@ -114,7 +114,7 @@ pub fn save_failure_state(store: &Store, error: &anyhow::Error) -> Result<()> {
         tailscale_ok: false,
         server_reachable: false,
         healthy: false,
-        summary: format!("server daemon degraded: {error}"),
+        summary: format!("server daemon degraded: {error:#}"),
         tailscale_dns: tailscale_dns_from_state.or(config_tailscale_dns),
         daemon_healthy: false,
         daemon_heartbeat_unix: current_unix_seconds()?,
@@ -127,6 +127,7 @@ pub fn save_failure_state(store: &Store, error: &anyhow::Error) -> Result<()> {
 }
 
 pub fn run_once<R: Runner>(_paths: &Paths, store: &Store, runner: &R) -> Result<()> {
+    let runner = &DeadlineRunner::new(runner, Duration::from_secs(20));
     let config = store.load_config()?;
     let server = config
         .server

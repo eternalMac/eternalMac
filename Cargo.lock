@@ -217,6 +217,7 @@ dependencies = [
  "assert_cmd",
  "clap",
  "dialoguer",
+ "libc",
  "predicates",
  "serde",
  "serde_json",
