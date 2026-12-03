@@ -384,6 +384,75 @@ fn client_setup_ignores_banners_when_discovering_the_remote_terminal() {
 }
 
 #[test]
+fn setup_reloads_an_existing_agent_for_each_role() {
+    for server in [true, false] {
+        let temporary = tempfile::tempdir().unwrap();
+        let paths = Paths::new(temporary.path().to_path_buf());
+        let store = Store::new(paths.clone());
+        let runner = FakeRunner::default();
+        for _ in 0..2 {
+            if server {
+                apply_server_setup(&paths, &store, &runner, "mac-mini".into()).unwrap();
+            } else {
+                apply_client_setup(
+                    &paths,
+                    &store,
+                    &runner,
+                    ClientSetupInput {
+                        paired_server: "mac-mini".into(),
+                        server_ssh_user: "devuser".into(),
+                        sync_roots: vec![],
+                    },
+                )
+                .unwrap();
+            }
+        }
+        let plist = if server {
+            &paths.server_plist
+        } else {
+            &paths.client_plist
+        };
+        let calls = runner.calls.borrow();
+        let actions: Vec<_> = calls
+            .iter()
+            .filter(|(program, args)| {
+                program == "launchctl" && args.last() == Some(&plist.display().to_string())
+            })
+            .map(|(_, args)| args[0].as_str())
+            .collect();
+        assert_eq!(actions, vec!["load", "unload", "load"]);
+    }
+}
+
+#[test]
+fn setup_does_not_load_a_new_agent_when_unloading_the_existing_one_fails() {
+    let temporary = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temporary.path().to_path_buf());
+    let store = Store::new(paths.clone());
+    fs::create_dir_all(&paths.launch_agents_dir).unwrap();
+    fs::write(&paths.server_plist, "previous definition").unwrap();
+    let runner = FakeRunner::with_failure(
+        "launchctl",
+        vec![
+            "unload".into(),
+            "-w".into(),
+            paths.server_plist.display().to_string(),
+        ],
+        "permission denied",
+    );
+    assert!(apply_server_setup(&paths, &store, &runner, "mac-mini".into()).is_err());
+    assert!(!runner
+        .calls
+        .borrow()
+        .iter()
+        .any(|(program, args)| program == "launchctl" && args[0] == "load"));
+    assert_eq!(
+        fs::read_to_string(&paths.server_plist).unwrap(),
+        "previous definition"
+    );
+}
+
+#[test]
 fn server_setup_installs_only_missing_dependencies() {
     let tempdir = tempfile::tempdir().unwrap();
     let paths = Paths::new(tempdir.path().to_path_buf());

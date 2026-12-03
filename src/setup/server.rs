@@ -294,6 +294,9 @@ pub fn apply_server_setup<R: Runner>(
     let executable_path = current_executable_path()?;
     let environment_variables = BTreeMap::from([(String::from("PATH"), String::from(DAEMON_PATH))]);
 
+    if paths.server_plist.exists() {
+        run_unload_checked(runner, &paths.server_plist)?;
+    }
     write_plist(
         &paths.server_plist,
         &Definition {
