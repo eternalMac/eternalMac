@@ -526,6 +526,46 @@ fn setup_preserves_unreadable_configuration_instead_of_resetting_it() {
 }
 
 #[test]
+fn setup_does_not_relocate_omitted_legacy_relative_sync_roots() {
+    let temporary = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temporary.path().to_path_buf());
+    let store = Store::new(paths.clone());
+    let input = ClientSetupInput {
+        paired_server: "mac-mini".into(),
+        server_ssh_user: "devuser".into(),
+        sync_roots: vec![],
+    };
+    apply_client_setup(&paths, &store, &FakeRunner::default(), input.clone()).unwrap();
+    let mut config = store.load_config().unwrap();
+    config
+        .client
+        .as_mut()
+        .unwrap()
+        .sync_pairs
+        .push(eternalmac::model::config::SyncPairConfig {
+            name: "legacy".into(),
+            local: "project".into(),
+            remote: "mac-mini:~/project".into(),
+            mode: "two-way-resolved".into(),
+            ignore_paths: vec![],
+            kind: None,
+            label: None,
+        });
+    store.save_config(&config).unwrap();
+    let before = fs::read(&paths.config_file).unwrap();
+    let runner = FakeRunner::default();
+    let error = apply_client_setup(&paths, &store, &runner, input).unwrap_err();
+    assert!(error.to_string().contains("legacy"));
+    assert!(error.to_string().contains("absolute"));
+    assert_eq!(fs::read(&paths.config_file).unwrap(), before);
+    assert!(!runner
+        .calls
+        .borrow()
+        .iter()
+        .any(|(program, _)| program == "mutagen"));
+}
+
+#[test]
 fn client_setup_live_conflict_preserves_config_and_does_not_create_earlier_roots() {
     let temporary = tempfile::tempdir().unwrap();
     let paths = Paths::new(temporary.path().to_path_buf());

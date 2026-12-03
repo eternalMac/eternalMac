@@ -523,7 +523,16 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
             if !existing_names.insert(&pair.name) {
                 bail!("multiple configured syncs use the name `{}`; resolve the duplicates before setup", pair.name);
             }
-            let local = normalize_local_path(&pair.local, &paths.home_dir, &cwd)?;
+            let local = if !std::path::Path::new(&pair.local).is_absolute()
+                && pair.local != "~"
+                && !pair.local.starts_with("~/")
+            {
+                input.sync_roots.iter().find(|root| root.name == pair.name)
+                    .map(|root| root.local.clone())
+                    .ok_or_else(|| anyhow!("legacy sync `{}` has a relative local path with an unknown original directory; explicitly supply its absolute local path during setup", pair.name))?
+            } else {
+                normalize_local_path(&pair.local, &paths.home_dir, &cwd)?
+            };
             if pair.mode != SYNC_MODE_TWO_WAY_RESOLVED {
                 bail!(
                     "existing sync `{}` uses unsupported mode `{}`; setup will not change it",
