@@ -262,7 +262,7 @@ fn remote_session_creation_requires_an_explicit_success_acknowledgement() {
 #[test]
 fn remote_session_list_command_preserves_tmux_failure_status() {
     let args = eternalmac::tooling::et::build_list_sessions_args("unused");
-    let script = format!("tmux() {{ return 23; }}; {}", &args[1]);
+    let script = format!("tmux() {{ return 23; }}; {}", args[1]);
     let output = std::process::Command::new("/bin/sh")
         .args(["-c", &script])
         .output()
