@@ -146,8 +146,18 @@ printf 'pending edit\n' > "$point/draft"
 sleep 4
 [[ ! -f "$remote/draft" ]] || fail "test requires an unprivileged user"
 if sync_cmd unmount project > "$work/pending" 2>&1; then fail "unmounted with an unsent edit"; fi
+# Model a service restart after the kernel has detached this fixture. The
+# pending file must survive without the previous process or a usable server.
+/sbin/umount "$point"
+isolated rclone rc --unix-socket "$home/.config/eternalmac/project.sock" core/quit >/dev/null
+socket_gone() { [[ ! -S "$home/.config/eternalmac/project.sock" ]]; }
+wait_for socket_gone
 chmod 700 "$remote"
-wait_for grep -Fx "pending edit" "$remote/draft"
+sync_cmd mount project --restore
+has_draft() {
+  [[ -f "$remote/draft" ]] && grep -Fx 'pending edit' "$remote/draft"
+}
+wait_for has_draft
 echo "Checking write-back and retention"
 printf 'local edit\n' > "$point/a"
 wait_for grep -Fx 'local edit' "$remote/a"
@@ -173,7 +183,8 @@ printf 'writes mode edit\n' > "$point/c"
 wait_for grep -Fx 'writes mode edit' "$remote/c"
 sync_cmd unmount project
 needs_stop=0
-sync_cmd remove project
+sync_cmd remove project --clear-cache
+[[ "$(cached_count)" -eq 0 ]] || fail "explicit cache cleanup left files"
 listing="$(sync_cmd list)"
 [[ "$listing" != *project* ]] || fail "removed project still listed"
 grep -Fx 'writes mode edit' "$remote/c" >/dev/null || fail "removal changed remote content"
