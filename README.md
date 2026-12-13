@@ -21,7 +21,7 @@ Modern development sessions are long-running. Agents keep working overnight, bui
 
 - Keep Claude/Codex/OpenCode-style agent sessions running on the Mac Mini.
 - Reconnect to named remote `tmux` sessions with `eternalMac attach`.
-- Sync project files continuously with Mutagen.
+- Sync full replicas with Mutagen or open [cached folders](CACHED_SYNC.md) on demand.
 - Reach the Mac Mini privately through Tailscale, without opening public ports.
 
 Under the hood, `eternalMac` wires together Eternal Terminal, `tmux`, Mutagen, Tailscale, and `launchd` behind one CLI.
@@ -95,6 +95,14 @@ eternalMac sync add project \
   --ignore "secrets/"
 ```
 
+For limited laptop storage, [cached folders](CACHED_SYNC.md) fetch content as needed. On a trusted single-user Mac with rclone installed, choose an empty local path and an existing project on the Mini.
+
+```bash
+eternalMac sync add project --cached --local ~/OnDemand/project --remote '~/project' --cache-mib 512
+```
+
+The mount uses a local NFS export accessible to processes on the Mac. Edits and deletions reach the Mini. [Review the migration steps](CACHED_SYNC.md#move-an-existing-replica) before switching an existing Mutagen project.
+
 ### DotSync
 
 During `eternalMac setup client`, you can optionally enable DotSync. DotSync detects supported AI-agent dotfiles such as Claude Code, Codex, OpenCode, Goose, Gemini CLI, Qwen Code, Pi, and Amp, then creates normal EternalMac sync roots for the targets you approve.
@@ -135,6 +143,12 @@ eternalMac session pin <name>
 eternalMac session unpin <name>
 
 eternalMac sync add <name> --local <path> --remote <path> [--ignore <pattern> ...]
+eternalMac sync add <name> --cached --local <empty-path> --remote <path> [--cache-mode full|writes]
+eternalMac sync configure <name> [--cache-mib <MiB>] [--cache-days <days>] [--cache-files <count>]
+eternalMac sync mount <name>
+eternalMac sync unmount <name> [--clear-cache]
+eternalMac sync remove <name> [--clear-cache]
+eternalMac sync forget <retired-replica>
 eternalMac sync list
 eternalMac sync status
 
@@ -178,6 +192,13 @@ Run the smoke check:
 
 ```bash
 bash scripts/smoke/bootstrap.sh
+```
+
+For a real loopback NFS mount and local SFTP test, run the following on a trusted single-user Mac with rclone 1.76.1 installed.
+
+```bash
+cargo build
+bash scripts/smoke/cached-sync.sh
 ```
 
 Check repository hygiene:
