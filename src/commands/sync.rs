@@ -239,14 +239,28 @@ pub fn add(name: &str, local: &str, remote: &str, ignore_paths: &[String]) -> Re
 
 pub fn list() -> Result<()> {
     let context = AppContext::from_env()?;
-    for pair in list_with(&context.store)? {
+    let config = context.store.load_config()?;
+    let client = config.client.context("sync list requires client setup")?;
+    for pair in client.sync_pairs {
         println!("{} {} {}", pair.name, pair.local, pair.remote);
+    }
+    for root in client.cached_roots {
+        println!("{}", super::cached::describe(&root));
     }
     Ok(())
 }
 
 pub fn status() -> Result<()> {
     let context = AppContext::from_env()?;
+    let client = context.store.load_optional_config()?.and_then(|c| c.client);
+    if let Some(client) = &client {
+        if !client.cached_roots.is_empty() {
+            super::cached::status(&context, client)?;
+            if client.sync_pairs.is_empty() {
+                return Ok(());
+            }
+        }
+    }
     print!("{}", status_with(&context.runner)?);
     Ok(())
 }

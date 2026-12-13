@@ -1,6 +1,7 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
+use crate::commands::cached::{self, Change, Options};
 use crate::commands::{attach, daemon, doctor, session, setup, setup::SetupCommand, status, sync};
 
 #[derive(Debug, Parser)]
@@ -69,7 +70,37 @@ enum SyncAction {
         remote: String,
         #[arg(long = "ignore", value_name = "PATTERN")]
         ignore_paths: Vec<String>,
+        /// Use on-demand rclone access on a trusted single-user Mac
+        #[arg(long)]
+        cached: bool,
+        #[command(flatten)]
+        options: Options,
     },
+    /// Edit a cached folder and remount it if active
+    Configure {
+        name: String,
+        #[command(flatten)]
+        options: Options,
+        /// Replace the rclone exclusions (repeat for multiple patterns)
+        #[arg(
+            long = "ignore",
+            value_name = "PATTERN",
+            conflicts_with = "clear_ignores"
+        )]
+        ignore: Vec<String>,
+        #[arg(long)]
+        clear_ignores: bool,
+    },
+    /// Start or retry a cached folder
+    Mount {
+        name: String,
+        #[arg(long, hide = true)]
+        restore: bool,
+    },
+    /// Stop a cached folder after uploads finish
+    Unmount { name: String },
+    /// Unmount and forget a cached folder, preserving remote files
+    Remove { name: String },
     #[command(about = "List sync pairs")]
     List,
     #[command(about = "Show sync status")]
@@ -118,8 +149,49 @@ pub fn run() -> Result<()> {
                     local,
                     remote,
                     ignore_paths,
+                    cached,
+                    options,
                 },
-        }) => sync::add(&name, &local, &remote, &ignore_paths),
+        }) => {
+            if cached {
+                cached::change(
+                    &name,
+                    Change::Add {
+                        local,
+                        remote,
+                        options,
+                        ignore: ignore_paths,
+                    },
+                )
+            } else {
+                anyhow::ensure!(
+                    options == Options::default(),
+                    "cache options require --cached"
+                );
+                sync::add(&name, &local, &remote, &ignore_paths)
+            }
+        }
+        Some(Command::Sync {
+            action:
+                SyncAction::Configure {
+                    name,
+                    options,
+                    ignore,
+                    clear_ignores,
+                },
+        }) => {
+            let ignore = (clear_ignores || !ignore.is_empty()).then_some(ignore);
+            cached::change(&name, Change::Configure { options, ignore })
+        }
+        Some(Command::Sync {
+            action: SyncAction::Mount { name, restore },
+        }) => cached::change(&name, Change::Mount { restore }),
+        Some(Command::Sync {
+            action: SyncAction::Unmount { name },
+        }) => cached::change(&name, Change::Unmount),
+        Some(Command::Sync {
+            action: SyncAction::Remove { name },
+        }) => cached::change(&name, Change::Remove),
         Some(Command::Sync {
             action: SyncAction::List,
         }) => sync::list(),
