@@ -1,12 +1,16 @@
-use anyhow::{anyhow, Context, Result};
+use std::path::Path;
+
+use anyhow::{anyhow, ensure, Context, Result};
 
 use crate::app::context::AppContext;
 use crate::config::store::Store;
-use crate::model::config::{ClientConfig, SyncPairConfig};
+use crate::model::config::{ClientConfig, Role, SyncPairConfig};
 use crate::process::runner::{command_failed, Output, Runner};
+use crate::sync::cached::{destination, CachedRoot};
 use crate::sync::service::{build_pair, normalize_local_path};
 use crate::tooling::mutagen::{
     build_create_args_with_ignores, list_args, parse_list_output, verify_live_configuration,
+    SYNC_MODE_TWO_WAY_RESOLVED,
 };
 use crate::tooling::ssh::build_sync_destination;
 
@@ -234,6 +238,80 @@ pub fn add(name: &str, local: &str, remote: &str, ignore_paths: &[String]) -> Re
         remote,
         ignore_paths,
     )?;
+    Ok(())
+}
+
+/// Drop the intent that would otherwise recreate a retired replica on setup.
+/// The saved pair has no immutable Mutagen ID, so never terminate a session.
+pub fn forget(name: &str) -> Result<()> {
+    let context = AppContext::from_env()?;
+    let store = &context.store;
+    let _lock = store.lock_config()?;
+    let mut config = store
+        .load_config()
+        .context("loading config for sync forget")?;
+    ensure!(
+        matches!(config.role, Role::Client),
+        "sync forget requires client setup"
+    );
+    let client = config
+        .client
+        .as_mut()
+        .context("sync forget requires client setup")?;
+    let mut matches = client
+        .sync_pairs
+        .iter()
+        .enumerate()
+        .filter(|(_, pair)| pair.name.eq_ignore_ascii_case(name));
+    let (index, pair) = matches
+        .next()
+        .context("no ordinary replica with that name")?;
+    ensure!(
+        matches.next().is_none()
+            && !client
+                .cached_roots
+                .iter()
+                .any(|r| r.name.eq_ignore_ascii_case(name)),
+        "ambiguous replica name"
+    );
+    ensure!(
+        pair.name == name
+            && !name.trim().is_empty()
+            && !name.contains(char::is_control)
+            && pair.kind.is_none()
+            && pair.mode == SYNC_MODE_TWO_WAY_RESOLVED,
+        "use the exact name of an ordinary Mutagen replica"
+    );
+    ensure!(
+        (Path::new(&pair.local).is_absolute() || pair.local.starts_with("~/"))
+            && !pair.local.contains(char::is_control)
+            && !pair.local.split('/').any(|part| part == ".."),
+        "cannot verify the saved local replica path"
+    );
+    let remote = destination(client, &pair.remote)?;
+    ensure!(
+        pair.remote == remote
+            || pair
+                .remote
+                .starts_with(&format!("{}:", client.paired_server)),
+        "cannot verify the saved replica host"
+    );
+
+    // Use the same overlap rules as cached add, including unnamed and paused
+    // sessions. Never infer the original working directory from this command.
+    let home = store.home_dir();
+    let candidate = CachedRoot {
+        name: pair.name.clone(),
+        local: normalize_local_path(&pair.local, home, home)?,
+        remote,
+        enabled: false,
+        policy: Default::default(),
+    };
+    super::cached::check_live(&context, &candidate)
+        .context("cannot forget the replica until its Mutagen session is confirmed absent")?;
+    client.sync_pairs.remove(index);
+    store.save_config(&config)?;
+    println!("Forgot replica {name}. Both folders are unchanged.");
     Ok(())
 }
 

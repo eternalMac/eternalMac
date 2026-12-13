@@ -66,7 +66,8 @@ esac
 SH
 cat > "$work/bin/mutagen" <<'SH'
 #!/bin/sh
-[ "$*" = "sync list" ] || { echo "unexpected Mutagen arguments: $*" >&2; exit 1; }
+[ "$*" = "sync list --template {{ json . }}" ] || { echo "unexpected Mutagen arguments: $*" >&2; exit 1; }
+echo '[]'
 SH
 chmod 700 "$work/bin/ssh" "$work/bin/mutagen"
 cat > "$home/.config/eternalmac/config.toml" <<'TOML'

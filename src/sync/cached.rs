@@ -175,7 +175,7 @@ fn overlaps(left: &Path, right: &Path) -> bool {
     a.starts_with(&b) || b.starts_with(&a)
 }
 
-fn remote_overlap(remote: &str, other: &str) -> bool {
+pub(crate) fn remote_overlap(remote: &str, other: &str) -> bool {
     let Some((login, path)) = remote.split_once(':') else {
         return true;
     };
@@ -210,6 +210,21 @@ pub fn check_replica(
     local: &str,
     remote: &str,
 ) -> Result<()> {
+    if roots
+        .iter()
+        .any(|root| remote_overlap(&root.remote, remote))
+    {
+        bail!("sync '{name}' conflicts with a cached remote endpoint");
+    }
+    check_local(home, roots, name, local)
+}
+
+pub(crate) fn check_local(
+    home: &Path,
+    roots: &[CachedRoot],
+    name: &str,
+    local: &str,
+) -> Result<()> {
     let paths = Paths::new(home.to_path_buf());
     // Removing the last mount can leave a warm cache behind.
     if roots.is_empty() && !paths.state_dir.join("mounts").is_dir() {
@@ -230,7 +245,6 @@ pub fn check_replica(
     for root in roots {
         if name.eq_ignore_ascii_case(&root.name)
             || overlaps(&path, Path::new(&root.local))
-            || remote_overlap(&root.remote, remote)
             || overlaps(&resolved, Path::new(&root.local))
             || overlaps(&resolved, &resolve(Path::new(&root.local))?)
         {

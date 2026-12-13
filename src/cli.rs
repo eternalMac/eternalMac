@@ -99,6 +99,8 @@ enum SyncAction {
     },
     /// Stop a cached folder after uploads finish
     Unmount { name: String },
+    /// Forget an ordinary replica after its Mutagen session is gone
+    Forget { name: String },
     /// Unmount and forget a cached folder, preserving remote files
     Remove { name: String },
     #[command(about = "List sync pairs")]
@@ -189,6 +191,9 @@ pub fn run() -> Result<()> {
         Some(Command::Sync {
             action: SyncAction::Unmount { name },
         }) => cached::change(&name, Change::Unmount),
+        Some(Command::Sync {
+            action: SyncAction::Forget { name },
+        }) => sync::forget(&name),
         Some(Command::Sync {
             action: SyncAction::Remove { name },
         }) => cached::change(&name, Change::Remove),

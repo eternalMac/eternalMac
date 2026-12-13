@@ -15,10 +15,20 @@ fn fixture() -> tempfile::TempDir {
     let home = dir.path();
     fs::create_dir_all(home.join(".config/eternalmac")).unwrap();
     fs::write(home.join(".config/eternalmac/config.toml"),"role='Client'\n[client]\npaired_server='mini'\nserver_ssh_user='dev'\npinned=[]\n[session]\nauto_attach=true\n").unwrap();
-    for (program,script) in [("mutagen","[ \"$*\" = 'sync list' ] || exit 1\nif [ -f \"$HOME/live\" ]; then /bin/cat \"$HOME/live\"; fi"),("rclone","echo 'offline test' >&2; exit 1")] {
+    let mutagen = r#"
+case "$*" in
+    "sync list") /bin/cat "$HOME/live" ;;
+    "sync list --template {{ json . }}")
+        if [ -f "$HOME/live" ]; then /bin/cat "$HOME/live"; else echo '[]'; fi ;;
+    *) exit 1 ;;
+esac"#;
+    for (program, script) in [
+        ("mutagen", mutagen),
+        ("rclone", "echo 'offline test' >&2; exit 1"),
+    ] {
         let path = home.join(program);
-        fs::write(&path,format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(path,fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
     }
     dir
 }
@@ -122,10 +132,12 @@ fn live_unmanaged_mutagen_replica_blocks_nested_mount() {
     let home = dir.path();
     fs::write(
         home.join("live"),
-        format!(
-            "Name: unmanaged\nAlpha:\n  URL: {}/view/sub\nBeta:\n  URL: mini:~/else\n",
-            home.display()
-        ),
+        serde_json::json!([{
+            "identifier":"unmanaged",
+            "alpha":{"protocol":"local","path":home.join("view/sub")},
+            "beta":{"protocol":"ssh","host":"mini","path":"~/else"}
+        }])
+        .to_string(),
     )
     .unwrap();
     cli(home)

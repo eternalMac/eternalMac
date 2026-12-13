@@ -7,10 +7,10 @@ use clap::Args;
 use crate::app::context::AppContext;
 use crate::model::config::{ClientConfig, Role};
 use crate::process::runner::DeadlineRunner;
+use crate::process::runner::{command_failed, Runner};
 use crate::sync::cached::{self, CacheMode, CachePolicy, CachedRoot};
 use crate::sync::rclone;
 use crate::sync::service::normalize_local_path;
-use crate::tooling::mutagen::parse_list_output;
 
 #[derive(Debug, Default, PartialEq, Args)]
 pub struct Options {
@@ -85,25 +85,61 @@ pub enum Change {
     Remove,
 }
 
-fn check_live(context: &AppContext, root: &CachedRoot) -> Result<()> {
+// Human-readable list output cannot prove absence of a session. Check
+// structured endpoints in both directions, including unnamed and paused pairs.
+pub(super) fn check_live(context: &AppContext, root: &CachedRoot) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Session {
+        identifier: String,
+        #[serde(default)]
+        name: String,
+        alpha: Endpoint,
+        beta: Endpoint,
+    }
+    #[derive(serde::Deserialize)]
+    struct Endpoint {
+        protocol: String,
+        path: String,
+        host: Option<String>,
+    }
     let runner = DeadlineRunner::new(&context.runner, Duration::from_secs(15));
-    let listing = super::sync::status_with(&runner)?;
-    for session in parse_list_output(&listing) {
-        let a = session
-            .alpha_url
-            .context("cannot verify live Mutagen alpha endpoint")?;
-        let b = session
-            .beta_url
-            .context("cannot verify live Mutagen beta endpoint")?;
-        for (local, remote) in [(&a, &b), (&b, &a)] {
-            if Path::new(local).is_absolute() || local.starts_with("~/") {
-                cached::check_replica(
+    let args = ["sync", "list", "--template", "{{ json . }}"].map(String::from);
+    let output = runner.run("mutagen", &args)?;
+    if !output.success {
+        return Err(command_failed("mutagen", &args, &output));
+    }
+    let sessions: Vec<Session> =
+        serde_json::from_str(&output.stdout).context("cannot verify live Mutagen sessions")?;
+    for session in sessions {
+        ensure!(!session.identifier.is_empty(), "missing Mutagen identifier");
+        ensure!(
+            !session.name.eq_ignore_ascii_case(&root.name),
+            "Mutagen session {} conflicts with '{}'",
+            session.identifier,
+            root.name
+        );
+        for endpoint in [session.alpha, session.beta] {
+            match endpoint.protocol.as_str() {
+                "local" => cached::check_local(
                     &context.paths.home_dir,
                     std::slice::from_ref(root),
                     &session.name,
-                    local,
-                    remote,
-                )?;
+                    &endpoint.path,
+                )?,
+                "ssh" => {
+                    let host = endpoint
+                        .host
+                        .filter(|h| !h.is_empty())
+                        .context("missing Mutagen host")?;
+                    let remote = format!("{host}:{}", endpoint.path);
+                    ensure!(
+                        !cached::remote_overlap(&root.remote, &remote),
+                        "Mutagen session {} conflicts with the remote folder",
+                        session.identifier
+                    );
+                }
+                "docker" => (),
+                _ => bail!("cannot verify Mutagen endpoint type {}", endpoint.protocol),
             }
         }
     }
