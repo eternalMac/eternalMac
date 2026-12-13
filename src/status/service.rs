@@ -46,12 +46,49 @@ pub fn load(store: &Store) -> Result<StatusLoad> {
     Ok(StatusLoad::Ready(StatusSnapshot { config, state }))
 }
 
+/// A recent heartbeat can predate a mount, unmount or pairing change. Never
+/// attribute an old endpoint's status to a newly configured root.
+pub(crate) fn cached_status<'a>(config: &'a Config, state: &'a State) -> Vec<(&'a str, &'a str)> {
+    let Some(client) = config
+        .client
+        .as_ref()
+        .filter(|_| matches!(config.role, Role::Client))
+    else {
+        return vec![];
+    };
+    client
+        .cached_roots
+        .iter()
+        .map(|root| {
+            let observed = state.syncs.iter().find(|sync| {
+                sync.kind.as_deref() == Some("cached")
+                    && sync.name == root.name
+                    && sync.local == root.local
+                    && sync.remote == root.remote
+            });
+            let status = match observed.map(|sync| sync.status.as_str()) {
+                Some("active") if !root.enabled => "pending",
+                Some("stopped") if root.enabled => "pending",
+                Some(status) => status,
+                None => "pending",
+            };
+            (root.name.as_str(), status)
+        })
+        .collect()
+}
+
 pub fn render_summary(snapshot: &StatusSnapshot) -> String {
     let daemon_heartbeat_stale = daemon_heartbeat_stale(&snapshot.state).unwrap_or(true);
     let effective_daemon_healthy = snapshot.state.daemon_healthy && !daemon_heartbeat_stale;
-    let effective_healthy = snapshot.state.healthy && effective_daemon_healthy;
+    let cached = cached_status(&snapshot.config, &snapshot.state);
+    let cached_healthy = cached
+        .iter()
+        .all(|(_, status)| matches!(*status, "active" | "stopped"));
+    let effective_healthy = snapshot.state.healthy && effective_daemon_healthy && cached_healthy;
     let summary = if daemon_heartbeat_stale {
         format!("{}; daemon heartbeat stale", snapshot.state.summary)
+    } else if snapshot.state.healthy && !cached_healthy {
+        "checking cached sync health".into()
     } else {
         snapshot.state.summary.clone()
     };
@@ -97,7 +134,7 @@ pub fn render_summary(snapshot: &StatusSnapshot) -> String {
                 .state
                 .syncs
                 .iter()
-                .filter(|sync| sync.kind.as_deref() != Some("dotsync"))
+                .filter(|sync| !matches!(sync.kind.as_deref(), Some("dotsync" | "cached")))
                 .collect::<Vec<_>>();
             let dotsyncs = snapshot
                 .state
@@ -116,6 +153,14 @@ pub fn render_summary(snapshot: &StatusSnapshot) -> String {
                     .join(", ")
             };
             lines.push(format!("syncs: {sync_summary}"));
+            if !cached.is_empty() {
+                let mounts = cached
+                    .iter()
+                    .map(|(name, status)| format!("{name}:{status}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                lines.push(format!("cached: {mounts}"));
+            }
 
             let dotsync_summary = if dotsyncs.is_empty() {
                 "none".to_string()

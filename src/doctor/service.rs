@@ -5,7 +5,7 @@ use anyhow::Result;
 use crate::config::store::Store;
 use crate::model::config::{Config, Role};
 use crate::process::runner::Runner;
-use crate::status::service::daemon_heartbeat_stale;
+use crate::status::service::{cached_status, daemon_heartbeat_stale};
 use crate::tooling::ping::alive_check_args;
 
 const CONFIG_MISSING_ISSUE: &str =
@@ -79,8 +79,15 @@ fn inspect_state<R: Runner>(
                         ),
                     }
                 }
-                for sync in state.syncs.iter().filter(|sync| sync.status != "active") {
+                for sync in state.syncs.iter().filter(|sync| {
+                    sync.kind.as_deref() != Some("cached") && sync.status != "active"
+                }) {
                     issues.push(format!("sync {}: {}", sync.status, sync.name));
+                }
+                for (name, status) in cached_status(config, &state) {
+                    if !matches!(status, "active" | "stopped") {
+                        issues.push(format!("cached sync {status}: {name} (run `eternalMac sync status` for details)"));
+                    }
                 }
             }
 

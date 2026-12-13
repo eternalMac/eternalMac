@@ -223,7 +223,7 @@ fn status_marks_stale_daemon_heartbeat_as_unhealthy() {
 
 #[test]
 fn client_status_renders_dotsync_targets_separately() {
-    let snapshot = StatusSnapshot {
+    let mut snapshot = StatusSnapshot {
         config: Config {
             role: Role::Client,
             server: None,
@@ -277,4 +277,38 @@ fn client_status_renders_dotsync_targets_separately() {
 
     assert!(rendered.contains("syncs: project:created"));
     assert!(rendered.contains("dotsync: Claude Code:created"));
+
+    snapshot.state.daemon_healthy = true;
+    snapshot.state.daemon_heartbeat_unix = current_unix_seconds();
+    let root = eternalmac::sync::cached::CachedRoot {
+        name: "data".into(),
+        local: "/Users/me/data".into(),
+        remote: "devuser@mac-mini:~/data".into(),
+        enabled: true,
+        policy: Default::default(),
+    };
+    snapshot
+        .config
+        .client
+        .as_mut()
+        .unwrap()
+        .cached_roots
+        .push(root.clone());
+    let pending = render_summary(&snapshot);
+    assert!(pending.contains("cached: data:pending"));
+    assert!(pending.contains("healthy: no"));
+    snapshot.state.syncs.push(SyncPairState {
+        name: root.name,
+        local: root.local,
+        remote: root.remote,
+        mode: "cached".into(),
+        status: "active".into(),
+        kind: Some("cached".into()),
+        label: None,
+        ignore_paths: vec![],
+    });
+    let active = render_summary(&snapshot);
+    assert!(active.contains("cached: data:active"));
+    assert!(active.lines().any(|line| line == "syncs: project:created"));
+    assert!(active.lines().any(|line| line == "healthy: yes"));
 }

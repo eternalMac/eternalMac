@@ -9,6 +9,7 @@ use eternalmac::model::config::{
 };
 use eternalmac::model::state::{State, SyncPairState};
 use eternalmac::process::runner::{Output, Runner};
+use eternalmac::sync::cached::CachedRoot;
 use eternalmac::tooling::et::build_remote_command_args_with_options;
 use eternalmac::tooling::mutagen::list_args;
 use eternalmac::tooling::tailscale::status_args;
@@ -66,6 +67,157 @@ impl Runner for FakeRunner {
             success: true,
             exit_code: Some(0),
         })
+    }
+}
+
+fn save_cached_config(paths: &Paths, store: &Store, enabled: bool) {
+    store
+        .save_config(&Config {
+            role: Role::Client,
+            server: None,
+            client: Some(ClientConfig {
+                cached_roots: vec![CachedRoot {
+                    name: "data".into(),
+                    local: paths.home_dir.join("mount").display().to_string(),
+                    remote: "me@mini:~/data".into(),
+                    policy: Default::default(),
+                    enabled,
+                }],
+                paired_server: "mini".into(),
+                server_ssh_user: Some("me".into()),
+                server_etterminal_path: None,
+                pinned: vec![],
+                sync_pairs: vec![],
+            }),
+            session: SessionConfig { auto_attach: true },
+        })
+        .unwrap();
+}
+
+#[test]
+fn cached_health_requires_the_managed_mount_and_a_healthy_disk_cache() {
+    use serde_json::json;
+    use std::fs;
+
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temp.path().to_owned());
+    let store = Store::new(paths.clone());
+    let local = paths.home_dir.join("mount").display().to_string();
+    let runtime = paths.state_dir.join("mounts/data");
+    fs::create_dir_all(&runtime).unwrap();
+    fs::write(runtime.join("remote"), "me@mini:~/data").unwrap();
+    let lease = fs::File::create(runtime.join("lease")).unwrap();
+    lease.try_lock().unwrap();
+
+    let rc = |method: &str| {
+        vec![
+            "rc".into(),
+            "--config=/dev/null".into(),
+            "--unix-socket".into(),
+            paths.config_dir.join("data.sock").display().to_string(),
+            method.into(),
+            "--json".into(),
+            "{}".into(),
+        ]
+    };
+    let success = |stdout| Output {
+        stdout,
+        stderr: String::new(),
+        success: true,
+        exit_code: Some(0),
+    };
+    for (enabled, port, full, errors, expected) in [
+        (true, 1234, false, 0, "active"),
+        (true, 1234, true, 0, "degraded"),
+        (true, 1234, false, 1, "degraded"),
+        (true, 1235, false, 0, "degraded"),
+        (false, 1234, false, 0, "degraded"),
+    ] {
+        save_cached_config(&paths, &store, enabled);
+        let service = json!({"list": [
+            {"addr": "127.0.0.1:1234", "params": {"type": "nfs", "fs": ":sftp:data"}}
+        ]});
+        let stats = json!({"diskCache": {
+            "files": 1, "bytesUsed": 1024, "uploadsQueued": 1, "uploadsInProgress": 0,
+            "erroredFiles": errors, "outOfSpace": full, "path": runtime.join("cache/vfs/data"),
+        }});
+        let runner = FakeRunner::default()
+            .with_response(
+                "tailscale",
+                status_args(),
+                success(r#"{"BackendState":"Running"}"#.into()),
+            )
+            .with_response(
+                "/sbin/mount",
+                vec![],
+                success(format!("127.0.0.1:/ on {local} (nfs, nodev)")),
+            )
+            .with_response(
+                "/usr/bin/nfsstat",
+                vec!["-m".into()],
+                success(format!(
+                    "{local} from 127.0.0.1:/\n  NFS parameters: vers=3,port={port},tcp"
+                )),
+            )
+            .with_response("rclone", rc("serve/list"), success(service.to_string()))
+            .with_response("rclone", rc("vfs/stats"), success(stats.to_string()));
+        let restores = eternalmac::daemon::client::refresh(&paths, &store, &runner).unwrap();
+        assert!(restores.is_empty());
+        let state = store.load_state().unwrap();
+        assert_eq!(state.syncs[0].status, expected);
+        assert_eq!(state.healthy, expected == "active");
+        assert_eq!(runner.calls.borrow().len(), runner.timeouts.borrow().len());
+    }
+}
+
+#[test]
+fn cached_only_client_restores_only_confirmed_missing_enabled_mounts() {
+    for (enabled, online, probe_ok, expected, restore) in [
+        (true, true, true, "missing", true),
+        (true, false, true, "missing", false),
+        (false, true, true, "stopped", false),
+        (true, true, false, "degraded", false),
+        (false, true, false, "degraded", false),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(temp.path().to_owned());
+        let store = Store::new(paths.clone());
+        save_cached_config(&paths, &store, enabled);
+        let backend = if online { "Running" } else { "Stopped" };
+        let runner = FakeRunner::default()
+            .with_response(
+                "tailscale",
+                status_args(),
+                Output {
+                    stdout: format!(r#"{{"BackendState":"{backend}"}}"#),
+                    stderr: String::new(),
+                    success: true,
+                    exit_code: Some(0),
+                },
+            )
+            .with_response(
+                "/sbin/mount",
+                vec![],
+                Output {
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    success: probe_ok,
+                    exit_code: Some(i32::from(!probe_ok)),
+                },
+            );
+        let requests = eternalmac::daemon::client::refresh(&paths, &store, &runner).unwrap();
+        assert_eq!(requests, if restore { vec!["data"] } else { vec![] });
+        let state = store.load_state().unwrap();
+        assert!(state.daemon_healthy);
+        assert_eq!(state.healthy, expected == "stopped");
+        assert_eq!(state.syncs[0].kind.as_deref(), Some("cached"));
+        assert_eq!(state.syncs[0].status, expected);
+        let calls = runner.calls.borrow();
+        assert!(calls.iter().any(|(program, _)| program == "/sbin/mount"));
+        assert!(calls
+            .iter()
+            .all(|(program, _)| matches!(program.as_str(), "tailscale" | "et" | "/sbin/mount")));
+        assert_eq!(calls.len(), runner.timeouts.borrow().len());
     }
 }
 

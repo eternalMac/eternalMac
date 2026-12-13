@@ -8,6 +8,7 @@ use crate::model::config::Role;
 use crate::model::config::SyncPairConfig;
 use crate::model::state::{State, SyncPairState};
 use crate::process::runner::{command_failed, DeadlineRunner, Output, Runner};
+use crate::sync::rclone;
 use crate::sync::service::normalize_local_path;
 use crate::tooling::et::{
     build_ensure_sessions_args_with_options, build_remote_command_args_with_options,
@@ -176,8 +177,17 @@ pub fn save_failure_state(store: &Store, error: &anyhow::Error) -> Result<()> {
 }
 
 pub fn run_once<R: Runner>(paths: &Paths, store: &Store, runner: &R) -> Result<()> {
+    refresh(paths, store, runner).map(|_| ())
+}
+
+/// Refresh the health snapshot and return mounts eligible for a restore
+/// attempt. Launching a mount can take longer than the heartbeat budget.
+pub fn refresh<R: Runner>(paths: &Paths, store: &Store, runner: &R) -> Result<Vec<String>> {
     let runner = &DeadlineRunner::new(runner, Duration::from_secs(20));
     let config = store.load_config()?;
+    if !matches!(config.role, Role::Client) {
+        return Err(anyhow!("client daemon requires client role"));
+    }
     let client = config
         .client
         .as_ref()
@@ -192,9 +202,13 @@ pub fn run_once<R: Runner>(paths: &Paths, store: &Store, runner: &R) -> Result<(
     let tailscale_status = parse_status_json(&tailscale_output.stdout)?;
     let tailscale_ok = tailscale_status.backend_state == "Running";
 
-    let mutagen_output = run_checked(runner, "mutagen", &list_args())?;
-    let parsed_syncs = parse_list_output(&mutagen_output.stdout);
-    let syncs = client
+    let parsed_syncs = if client.sync_pairs.is_empty() && !client.cached_roots.is_empty() {
+        vec![]
+    } else {
+        let mutagen_output = run_checked(runner, "mutagen", &list_args())?;
+        parse_list_output(&mutagen_output.stdout)
+    };
+    let mut syncs = client
         .sync_pairs
         .iter()
         .map(|sync_pair| SyncPairState {
@@ -208,7 +222,7 @@ pub fn run_once<R: Runner>(paths: &Paths, store: &Store, runner: &R) -> Result<(
             status: sync_status(&parsed_syncs, sync_pair, paths),
         })
         .collect::<Vec<_>>();
-    let all_syncs_active = syncs.iter().all(|sync| sync.status == "active");
+    let mut syncs_healthy = syncs.iter().all(|sync| sync.status == "active");
     let server_reachable = if tailscale_ok {
         let args = build_remote_command_args_with_options(
             &client.paired_server,
@@ -244,8 +258,38 @@ pub fn run_once<R: Runner>(paths: &Paths, store: &Store, runner: &R) -> Result<(
     } else {
         false
     };
+    // Check local mount identity after ET and pin reconciliation. A failed or
+    // timed-out probe is never proof that the mount is missing.
+    let mut restores = Vec::new();
+    for root in &client.cached_roots {
+        let probe = root
+            .validate(client)
+            .and_then(|_| rclone::inspect(paths, root, runner));
+        let status = match probe {
+            Ok(Some(stats)) if root.enabled && stats.healthy() => "active",
+            Ok(None) if !root.enabled => "stopped",
+            Ok(None) => {
+                if tailscale_ok {
+                    restores.push(root.name.clone());
+                }
+                "missing"
+            }
+            Ok(Some(_)) | Err(_) => "degraded",
+        };
+        syncs_healthy &= matches!(status, "active" | "stopped");
+        syncs.push(SyncPairState {
+            name: root.name.clone(),
+            local: root.local.clone(),
+            remote: root.remote.clone(),
+            mode: "cached".into(),
+            ignore_paths: root.policy.exclude.clone(),
+            kind: Some("cached".into()),
+            label: None,
+            status: status.into(),
+        });
+    }
     let healthy =
-        tailscale_ok && server_reachable && all_syncs_active && pins_ok && invalid_names.is_empty();
+        tailscale_ok && server_reachable && syncs_healthy && pins_ok && invalid_names.is_empty();
     let mut summary = health_summary(tailscale_ok, server_reachable, healthy);
     if server_reachable && !pins_ok {
         summary.push_str("; pinned sessions could not be restored");
@@ -275,5 +319,5 @@ pub fn run_once<R: Runner>(paths: &Paths, store: &Store, runner: &R) -> Result<(
         syncs,
     })?;
 
-    Ok(())
+    Ok(restores)
 }

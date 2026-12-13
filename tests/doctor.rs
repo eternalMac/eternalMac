@@ -324,6 +324,56 @@ fn doctor_reports_stale_daemon_heartbeat() {
 }
 
 #[test]
+fn doctor_accepts_intentionally_stopped_mounts_and_catches_stale_snapshots() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = client_store_with_unreachable_server(&temp);
+    let mut config = store.load_config().unwrap();
+    let client = config.client.as_mut().unwrap();
+    client.server_ssh_user = Some("me".into());
+    let mut state = store.load_state().unwrap();
+    state.server_reachable = true;
+    state.healthy = true;
+    let root = eternalmac::sync::cached::CachedRoot {
+        name: "archive".into(),
+        local: "/Users/me/archive".into(),
+        remote: "me@mac-mini.example.ts.net:~/archive".into(),
+        enabled: false,
+        policy: Default::default(),
+    };
+    state.syncs.push(SyncPairState {
+        name: root.name.clone(),
+        local: root.local.clone(),
+        remote: root.remote.clone(),
+        mode: "cached".into(),
+        status: "stopped".into(),
+        kind: Some("cached".into()),
+        label: None,
+        ignore_paths: vec![],
+    });
+    client.cached_roots.push(root);
+    store.save_config(&config).unwrap();
+    store.save_state(&state).unwrap();
+    let runner = FakeRunner::default();
+    assert!(collect_issues(&store, &runner).unwrap().is_empty());
+    config.client.as_mut().unwrap().cached_roots[0].enabled = true;
+    store.save_config(&config).unwrap();
+    for status in ["stopped", "missing", "degraded", "active"] {
+        state.syncs[0].status = status.into();
+        store.save_state(&state).unwrap();
+        let issues = collect_issues(&store, &runner).unwrap();
+        if status == "active" {
+            assert!(issues.is_empty());
+        } else {
+            assert_eq!(issues.len(), 1);
+            assert!(issues[0].contains("archive"));
+        }
+    }
+    state.syncs.clear();
+    store.save_state(&state).unwrap();
+    assert!(collect_issues(&store, &runner).unwrap()[0].contains("pending"));
+}
+
+#[test]
 fn doctor_reports_degraded_sync_state_for_client() {
     let tempdir = tempfile::tempdir().unwrap();
     let paths = Paths::new(tempdir.path().to_path_buf());
