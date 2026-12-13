@@ -37,6 +37,7 @@ sync_cmd() {
 }
 
 cleanup() {
+  if [[ -d "$remote" ]]; then chmod 700 "$remote"; fi
   if (( needs_stop )) && ! sync_cmd unmount project; then
     echo "Unmount of $point failed. Preserving test files at $work" >&2
     return 1
@@ -78,6 +79,7 @@ pinned = []
 auto_attach = true
 TOML
 
+dd if=/dev/zero of="$remote/large" bs=1048576 count=10 2>/dev/null
 for name in a b c cold target/binary debug.log; do
   printf 'original %s\n' "$name" > "$remote/$name"
 done
@@ -110,6 +112,7 @@ sync_cmd status | grep -F project
 
 echo "Checking metadata, filters and lazy reads"
 ls -1A "$point" > "$work/list"
+find "$point" -name cold | grep -F "$point/cold" >/dev/null || fail "filename search failed"
 grep -Fx a "$work/list" >/dev/null || fail "missing remote file"
 if grep -Ex 'target|debug\.log' "$work/list"; then
   fail "generated files visible"
@@ -123,6 +126,27 @@ cmp "$point/a" "$remote/a"
 printf 'remote addition\n' > "$remote/new"
 wait_for has_new_entry
 
+echo "Checking live eviction and busy mount protection"
+cmp "$point/large" "$remote/large"
+large_evicted() {
+  [[ -z "$(find "$data" -name large -type f)" ]]
+}
+wait_for large_evicted
+[[ "$(stat -f %z "$remote/large")" -eq 10485760 ]] || fail "eviction affected server file"
+(
+  cd "$point"
+  if sync_cmd unmount project > "$work/busy" 2>&1; then fail "unmounted a busy project"; fi
+)
+sync_cmd status | grep -F active
+
+echo "Checking recovery after a rejected upload"
+chmod 500 "$remote"
+printf 'pending edit\n' > "$point/draft"
+sleep 4
+[[ ! -f "$remote/draft" ]] || fail "test requires an unprivileged user"
+if sync_cmd unmount project > "$work/pending" 2>&1; then fail "unmounted with an unsent edit"; fi
+chmod 700 "$remote"
+wait_for grep -Fx "pending edit" "$remote/draft"
 echo "Checking write-back and retention"
 printf 'local edit\n' > "$point/a"
 wait_for grep -Fx 'local edit' "$remote/a"
