@@ -253,14 +253,12 @@ pub fn list() -> Result<()> {
 pub fn status() -> Result<()> {
     let context = AppContext::from_env()?;
     let client = context.store.load_optional_config()?.and_then(|c| c.client);
-    if let Some(client) = &client {
-        if !client.cached_roots.is_empty() {
-            super::cached::status(&context, client)?;
-            if client.sync_pairs.is_empty() {
-                return Ok(());
-            }
-        }
+    let cached = client
+        .as_ref()
+        .filter(|client| !client.cached_roots.is_empty());
+    let result = cached.map_or(Ok(()), |client| super::cached::status(&context, client));
+    if cached.is_none_or(|client| !client.sync_pairs.is_empty()) {
+        print!("{}", status_with(&context.runner)?);
     }
-    print!("{}", status_with(&context.runner)?);
-    Ok(())
+    result
 }

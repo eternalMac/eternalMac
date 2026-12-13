@@ -135,3 +135,51 @@ fn live_unmanaged_mutagen_replica_blocks_nested_mount() {
         .stderr(contains("conflicts"));
     cli(home).arg("list").assert().success().stdout("");
 }
+
+#[test]
+fn a_retained_cache_cannot_trap_a_new_configuration() {
+    let dir = fixture();
+    let home = dir.path();
+    let runtime = home.join("Library/Application Support/eternalmac/mounts/repo");
+    fs::create_dir_all(&runtime).unwrap();
+    fs::write(runtime.join("remote"), "old@mini:~/other").unwrap();
+    cli(home)
+        .args(ADD)
+        .assert()
+        .failure()
+        .stderr(contains("different endpoint"));
+    cli(home).arg("list").assert().success().stdout("");
+    cli(home)
+        .args([
+            "add",
+            "ordinary",
+            "--local",
+            "~/Library",
+            "--remote",
+            "~/docs",
+        ])
+        .assert()
+        .failure()
+        .stderr(contains("private storage"));
+}
+
+#[test]
+fn mixed_status_still_prints_mutagen_when_a_mount_is_missing() {
+    let dir = fixture();
+    let home = dir.path();
+    cli(home).args(ADD).assert().failure();
+    let path = home.join(".config/eternalmac/config.toml");
+    let mut config: eternalmac::model::config::Config =
+        toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    config.client.as_mut().unwrap().sync_pairs.push(
+        toml::from_str("name='regular'\nlocal='/tmp/regular'\nremote='dev@mini:~/regular'\nmode='two-way-resolved'").unwrap()
+    );
+    fs::write(path, toml::to_string(&config).unwrap()).unwrap();
+    fs::write(home.join("live"), "Name: regular\n").unwrap();
+    cli(home)
+        .arg("status")
+        .assert()
+        .failure()
+        .stdout(contains("missing"))
+        .stdout(contains("Name: regular"));
+}

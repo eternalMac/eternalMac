@@ -164,7 +164,10 @@ pub fn change(name: &str, change: Change) -> Result<()> {
             if let Some(index) = client.cached_roots.iter().position(|r| r.name == name) {
                 let existing = &mut client.cached_roots[index];
                 existing.enabled = true;
-                ensure!(existing == &root,"cached folder already configured with different endpoints or policy, use sync configure to change policy");
+                ensure!(
+                    existing == &root,
+                    "cached folder already configured with different endpoints or policy, use sync configure to change policy"
+                );
                 index
             } else {
                 root.validate(client)?;
@@ -175,7 +178,7 @@ pub fn change(name: &str, change: Change) -> Result<()> {
                     &root.local,
                     &root.remote,
                 )?;
-                rclone::check_mountpoint(&root)?;
+                rclone::preflight(paths, &root)?;
                 client.cached_roots.push(root);
                 client.cached_roots.len() - 1
             }
@@ -236,7 +239,9 @@ pub fn change(name: &str, change: Change) -> Result<()> {
     }
     store.save_config(&config)?;
     if root.enabled {
-        rclone::start(paths,&root).with_context(|| format!("cached intent saved, retry with eternalMac sync mount {name} or stop with eternalMac sync unmount {name}"))?;
+        rclone::start(paths, &root).with_context(|| {
+            format!("cached intent saved, retry with eternalMac sync mount {name} or stop with eternalMac sync unmount {name}")
+        })?;
         println!("Mounted {name} at {}", root.local);
     }
     Ok(())

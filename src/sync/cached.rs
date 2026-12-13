@@ -210,7 +210,9 @@ pub fn check_replica(
     local: &str,
     remote: &str,
 ) -> Result<()> {
-    if roots.is_empty() {
+    let paths = Paths::new(home.to_path_buf());
+    // Removing the last mount can leave a warm cache behind.
+    if roots.is_empty() && !paths.state_dir.join("mounts").is_dir() {
         return Ok(());
     }
     ensure!(
@@ -218,17 +220,19 @@ pub fn check_replica(
         "resolve the legacy relative local sync path before using cached sync"
     );
     let path = PathBuf::from(normalize_local_path(local, home, home)?);
-    let paths = Paths::new(home.to_path_buf());
     let resolved = resolve(&path)?;
     let state = resolve(&paths.state_dir)?;
     let config = resolve(&paths.config_dir)?;
+    ensure!(
+        !overlaps(&resolved, &state) && !overlaps(&resolved, &config),
+        "sync '{name}' conflicts with private storage"
+    );
     for root in roots {
         if name.eq_ignore_ascii_case(&root.name)
             || overlaps(&path, Path::new(&root.local))
             || remote_overlap(&root.remote, remote)
             || overlaps(&resolved, Path::new(&root.local))
-            || overlaps(&resolved, &state)
-            || overlaps(&resolved, &config)
+            || overlaps(&resolved, &resolve(Path::new(&root.local))?)
         {
             bail!(
                 "sync '{name}' conflicts with cached root '{}' or its private storage",

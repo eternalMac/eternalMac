@@ -99,6 +99,17 @@ impl Runtime {
     }
 
     fn verify(&self, root: &CachedRoot) -> Result<()> {
+        for path in self.dir.ancestors().take(3) {
+            ensure!(
+                path.symlink_metadata()?.is_dir(),
+                "invalid runtime directory {}",
+                path.display()
+            );
+        }
+        ensure!(
+            self.dir.join("remote").symlink_metadata()?.is_file(),
+            "invalid cache binding"
+        );
         ensure!(
             fs::read_to_string(self.dir.join("remote"))? == root.remote,
             "cache belongs to a different endpoint, choose a new name"
@@ -402,7 +413,22 @@ impl Runtime {
     }
 }
 
-pub fn check_mountpoint(root: &CachedRoot) -> Result<()> {
+// Run before persisting new intent. An existing mount or an incompatible
+// cache binding would otherwise block even the remove command.
+pub fn preflight(paths: &Paths, root: &CachedRoot) -> Result<()> {
+    let runner = DeadlineRunner::new(&SystemRunner, Duration::from_secs(5));
+    let rt = Runtime::new(paths, root)?;
+    ensure!(!mounted(&runner, &root.local)?, "mountpoint already in use");
+    check_mountpoint(root)?;
+    if rt.dir.try_exists()? {
+        rt.verify(root)?;
+        ensure!(rt.lease()?.is_some(), "cache already in use");
+        retention::check_clean(&rt.cache)?;
+    }
+    Ok(())
+}
+
+fn check_mountpoint(root: &CachedRoot) -> Result<()> {
     let local = Path::new(&root.local);
     ensure!(
         resolve(local)? == local && !local.is_symlink(),
