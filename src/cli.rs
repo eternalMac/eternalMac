@@ -98,11 +98,21 @@ enum SyncAction {
         restore: bool,
     },
     /// Stop a cached folder after uploads finish
-    Unmount { name: String },
+    Unmount {
+        name: String,
+        /// Reclaim verified clean disk cache after uploads finish
+        #[arg(long)]
+        clear_cache: bool,
+    },
     /// Forget an ordinary replica after its Mutagen session is gone
     Forget { name: String },
     /// Unmount and forget a cached folder, preserving remote files
-    Remove { name: String },
+    Remove {
+        name: String,
+        /// Reclaim verified clean disk cache after uploads finish
+        #[arg(long)]
+        clear_cache: bool,
+    },
     #[command(about = "List sync pairs")]
     List,
     #[command(about = "Show sync status")]
@@ -189,14 +199,26 @@ pub fn run() -> Result<()> {
             action: SyncAction::Mount { name, restore },
         }) => cached::change(&name, Change::Mount { restore }),
         Some(Command::Sync {
-            action: SyncAction::Unmount { name },
-        }) => cached::change(&name, Change::Unmount),
+            action: SyncAction::Unmount { name, clear_cache },
+        }) => cached::change(
+            &name,
+            Change::Stop {
+                remove: false,
+                clear_cache,
+            },
+        ),
         Some(Command::Sync {
             action: SyncAction::Forget { name },
         }) => sync::forget(&name),
         Some(Command::Sync {
-            action: SyncAction::Remove { name },
-        }) => cached::change(&name, Change::Remove),
+            action: SyncAction::Remove { name, clear_cache },
+        }) => cached::change(
+            &name,
+            Change::Stop {
+                remove: true,
+                clear_cache,
+            },
+        ),
         Some(Command::Sync {
             action: SyncAction::List,
         }) => sync::list(),

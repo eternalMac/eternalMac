@@ -81,8 +81,10 @@ pub enum Change {
     Mount {
         restore: bool,
     },
-    Unmount,
-    Remove,
+    Stop {
+        remove: bool,
+        clear_cache: bool,
+    },
 }
 
 // Human-readable list output cannot prove absence of a session. Check
@@ -230,9 +232,12 @@ pub fn change(name: &str, change: Change) -> Result<()> {
                     }
                     root.enabled = true;
                 }
-                Change::Unmount | Change::Remove => {
-                    rclone::stop(paths, root)?;
-                    if matches!(change, Change::Remove) {
+                Change::Stop {
+                    remove,
+                    clear_cache,
+                } => {
+                    rclone::stop(paths, root, clear_cache)?;
+                    if remove {
                         client.cached_roots.remove(index);
                     } else {
                         root.enabled = false;
@@ -271,6 +276,7 @@ pub fn change(name: &str, change: Change) -> Result<()> {
                 },
                 ..old
             },
+            false,
         )?;
     }
     store.save_config(&config)?;
@@ -289,10 +295,17 @@ pub fn describe(root: &CachedRoot) -> String {
         .max_files
         .map(|n| format!(", {n} files at unmount"))
         .unwrap_or_default();
-    format!("{} {} {} [cached {}, {} MiB, {} days{}, {} MiB free, refresh {}s, generated {}, excludes {:?}, {}]",
-        root.name,root.local,root.remote,p.mode.as_str(),p.max_mib,p.max_days,retention,p.min_free_mib,p.refresh_seconds,
-        if p.exclude_generated {"hidden"} else {"visible"},p.exclude,
-        if root.enabled {"enabled"} else {"stopped"})
+    let generated = if p.exclude_generated {
+        "hidden"
+    } else {
+        "visible"
+    };
+    let state = if root.enabled { "enabled" } else { "stopped" };
+    format!(
+        "{} {} {} [cached {}, {} MiB, {}d idle{retention}, {} MiB free, refresh {}s, generated {generated}, excludes {:?}, {state}]",
+        root.name, root.local, root.remote, p.mode.as_str(), p.max_mib, p.max_days,
+        p.min_free_mib, p.refresh_seconds, p.exclude
+    )
 }
 
 pub fn status(context: &AppContext, client: &ClientConfig) -> Result<()> {

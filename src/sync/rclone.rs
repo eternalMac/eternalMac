@@ -499,7 +499,7 @@ pub fn start(paths: &Paths, root: &CachedRoot) -> Result<()> {
 
 /// Stop accepting writes before the final drain. Never force a busy mount
 /// or modify a cache until its owner has released the exclusive lease.
-pub fn stop(paths: &Paths, root: &CachedRoot) -> Result<()> {
+pub fn stop(paths: &Paths, root: &CachedRoot, clear_cache: bool) -> Result<()> {
     let runner = &DeadlineRunner::new(&SystemRunner, Duration::from_secs(50));
     let rt = Runtime::new(paths, root)?;
     let active = mounted(runner, &root.local)?;
@@ -526,7 +526,9 @@ pub fn stop(paths: &Paths, root: &CachedRoot) -> Result<()> {
         }
         rt.quit(runner)?
     };
-    if let Some(limit) = root.policy.max_files {
+    if clear_cache {
+        retention::purge(&rt.cache)?;
+    } else if let Some(limit) = root.policy.max_files {
         retention::trim(&rt.cache, limit)?;
     } else {
         retention::check_clean(&rt.cache)?;

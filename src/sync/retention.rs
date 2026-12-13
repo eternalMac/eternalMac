@@ -144,8 +144,17 @@ pub fn check_clean(cache: &Path) -> Result<()> {
 /// rclone process exit. Check the entire tree before removing either half.
 pub fn trim(cache: &Path, max_files: u32) -> Result<usize> {
     ensure!(max_files > 0, "cache file limit must be positive");
+    retain(cache, max_files as usize)
+}
+
+/// Explicit --clear-cache only. Keep unrelated files and the remote binding.
+pub(super) fn purge(cache: &Path) -> Result<usize> {
+    retain(cache, 0)
+}
+
+fn retain(cache: &Path, max_files: usize) -> Result<usize> {
     let mut entries = clean_entries(cache)?;
-    let count = entries.len().saturating_sub(max_files as usize);
+    let count = entries.len().saturating_sub(max_files);
     if count > 0 {
         entries.sort_unstable();
         for (_, path) in entries.into_iter().take(count) {
@@ -267,6 +276,23 @@ mod tests {
         }
         assert!(check_clean(cache).is_err());
         assert!(trim(cache, 1).is_err());
+    }
+
+    #[test]
+    fn explicit_purge_only_reclaims_verified_clean_entries() {
+        let home = tempdir().unwrap();
+        let cache = home.path();
+        let (data, meta) = fixture(cache, "clean", NOW);
+        let marker = cache.join("unrelated");
+        fs::write(&marker, "retain").unwrap();
+        let original = fs::read(&meta).unwrap();
+        fs::write(&meta, b"{}").unwrap();
+        assert!(purge(cache).is_err());
+        assert!(data.exists());
+        fs::write(&meta, original).unwrap();
+        assert_eq!(purge(cache).unwrap(), 1);
+        assert!(!data.exists() && !meta.exists());
+        assert!(marker.exists());
     }
 
     #[test]
