@@ -77,6 +77,7 @@ fn save_config(store: &Store, boot_sessions: Option<Vec<String>>, pinned: Option
                 tailscale_dns: None,
             }),
             client: pinned.map(|pinned| ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini".into(),
                 server_ssh_user: None,
                 server_etterminal_path: None,
@@ -99,6 +100,7 @@ fn save_client_config_with_connection(
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: paired_server.into(),
                 server_ssh_user: Some(server_ssh_user.into()),
                 server_etterminal_path: Some(server_etterminal_path.into()),

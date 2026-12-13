@@ -7,6 +7,7 @@ use eternalmac::config::store::Store;
 use eternalmac::process::runner::{Output, Runner};
 use eternalmac::setup::client::{apply_client_setup, ClientSetupInput, SyncRootInput};
 use eternalmac::setup::server::apply_server_setup;
+use eternalmac::sync::cached::CachedRoot;
 use eternalmac::tooling::ssh::et_server_probe_args;
 
 #[derive(Debug, Clone)]
@@ -581,6 +582,174 @@ fn setup_preserves_unreadable_configuration_instead_of_resetting_it() {
         assert!(!paths.ssh_dir.exists());
         assert!(!paths.state_file.exists());
     }
+}
+
+fn cached_client(paths: &Paths, store: &Store) -> ClientSetupInput {
+    let input = ClientSetupInput {
+        paired_server: "mac-mini".into(),
+        server_ssh_user: "devuser".into(),
+        sync_roots: vec![],
+    };
+    apply_client_setup(paths, store, &FakeRunner::default(), input.clone()).unwrap();
+    let mut config = store.load_config().unwrap();
+    config
+        .client
+        .as_mut()
+        .unwrap()
+        .cached_roots
+        .push(CachedRoot {
+            name: "repo".into(),
+            local: paths.home_dir.join("mount").display().to_string(),
+            remote: "devuser@mac-mini:~/repo".into(),
+            policy: Default::default(),
+            enabled: false,
+        });
+    store.save_config(&config).unwrap();
+    input
+}
+
+#[test]
+fn setup_preserves_stopped_cached_roots_without_creating_replicas() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temp.path().to_owned());
+    let store = Store::new(paths.clone());
+    let input = cached_client(&paths, &store);
+    let before = fs::read(&paths.config_file).unwrap();
+    let runner = FakeRunner::default();
+    let summary = apply_client_setup(&paths, &store, &runner, input).unwrap();
+    assert_eq!(summary.sync_names, ["repo"]);
+    assert_eq!(fs::read(&paths.config_file).unwrap(), before);
+    let state = store.load_state().unwrap();
+    assert_eq!(state.syncs.len(), 1);
+    assert_eq!(state.syncs[0].mode, "cached");
+    assert_eq!(state.syncs[0].status, "stopped");
+    assert!(!runner
+        .calls
+        .borrow()
+        .iter()
+        .any(|(program, _)| { matches!(program.as_str(), "rclone" | "mutagen") }));
+}
+
+#[test]
+fn setup_keeps_cached_roots_out_of_replica_reconciliation() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temp.path().to_owned());
+    let store = Store::new(paths.clone());
+    let mut input = cached_client(&paths, &store);
+    let mut config = store.load_config().unwrap();
+    config.client.as_mut().unwrap().cached_roots[0].enabled = true;
+    store.save_config(&config).unwrap();
+    input.sync_roots.push(SyncRootInput {
+        name: "docs".into(),
+        local: "~/docs".into(),
+        remote: "devuser@mac-mini:~/docs".into(),
+        ignore_paths: vec![],
+        kind: None,
+        label: None,
+    });
+    let runner = FakeRunner::default();
+    let summary = apply_client_setup(&paths, &store, &runner, input.clone()).unwrap();
+    assert_eq!(summary.sync_names, ["docs", "repo"]);
+    let state = store.load_state().unwrap();
+    assert_eq!(state.syncs[0].status, "created");
+    assert_eq!(state.syncs[1].status, "pending");
+    let calls = runner.calls.borrow();
+    let creates = calls
+        .iter()
+        .filter(|(program, args)| {
+            program == "mutagen" && args.get(1).is_some_and(|arg| arg == "create")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(creates.len(), 1);
+    assert!(creates[0].1.contains(&"docs".into()));
+    // A saved replica can come into conflict between setup runs.
+    let mut config = store.load_config().unwrap();
+    let client = config.client.as_mut().unwrap();
+    assert!(client.cached_roots[0].enabled);
+    client.sync_pairs[0].local = "~/mount/nested".into();
+    store.save_config(&config).unwrap();
+    input.sync_roots.clear();
+    let runner = FakeRunner::default();
+    assert!(apply_client_setup(&paths, &store, &runner, input).is_err());
+    assert!(!runner
+        .calls
+        .borrow()
+        .iter()
+        .any(|(program, _)| program == "mutagen"));
+}
+
+#[test]
+fn setup_cannot_drop_or_retarget_cached_roots() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temp.path().to_owned());
+    let store = Store::new(paths.clone());
+    let input = cached_client(&paths, &store);
+    let before = fs::read(&paths.config_file).unwrap();
+    let runner = FakeRunner::default();
+    for (host, user) in [("other", "devuser"), ("mac-mini", "other")] {
+        let error = apply_client_setup(
+            &paths,
+            &store,
+            &runner,
+            ClientSetupInput {
+                paired_server: host.into(),
+                server_ssh_user: user.into(),
+                ..input.clone()
+            },
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("cached"));
+    }
+    let error = apply_server_setup(&paths, &store, &runner, "mac-mini".into()).unwrap_err();
+    assert!(error.to_string().contains("cached"));
+    assert_eq!(fs::read(&paths.config_file).unwrap(), before);
+
+    // Reject a cached endpoint that no longer agrees with the saved pairing.
+    let mut config = store.load_config().unwrap();
+    config.client.as_mut().unwrap().cached_roots[0].remote = "devuser@other:~/repo".into();
+    store.save_config(&config).unwrap();
+    let before = fs::read(&paths.config_file).unwrap();
+    assert!(apply_client_setup(&paths, &store, &runner, input).is_err());
+    assert_eq!(fs::read(&paths.config_file).unwrap(), before);
+    assert!(!runner.calls.borrow().iter().any(|(program, _)| {
+        matches!(
+            program.as_str(),
+            "ssh" | "nc" | "mutagen" | "sudo" | "launchctl"
+        )
+    }));
+}
+
+#[test]
+fn setup_rejects_cached_conflicts_including_dotsync_before_changing_ssh_or_config() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temp.path().to_owned());
+    let store = Store::new(paths.clone());
+    let input = cached_client(&paths, &store);
+    let before = fs::read(&paths.config_file).unwrap();
+    let runner = FakeRunner::default();
+    for (name, local, remote, kind) in [
+        ("repo", "~/other", "~/other", None),
+        ("dot", "~/mount/.claude", "~/.claude", Some("dotsync")),
+        ("sub", "~/other", "~/repo/subtree", None),
+    ] {
+        let mut request = input.clone();
+        request.sync_roots.push(SyncRootInput {
+            name: name.into(),
+            local: local.into(),
+            remote: format!("devuser@mac-mini:{remote}"),
+            ignore_paths: vec![],
+            kind: kind.map(String::from),
+            label: None,
+        });
+        assert!(
+            apply_client_setup(&paths, &store, &runner, request).is_err(),
+            "{name}"
+        );
+    }
+    assert_eq!(fs::read(&paths.config_file).unwrap(), before);
+    assert!(!runner.calls.borrow().iter().any(|(program, _)| {
+        matches!(program.as_str(), "ssh" | "nc" | "mutagen" | "launchctl")
+    }));
 }
 
 #[test]

@@ -29,6 +29,7 @@ pub mod session {
     pub mod service;
 }
 pub mod sync {
+    pub mod cached;
     pub mod service;
 }
 pub mod setup {

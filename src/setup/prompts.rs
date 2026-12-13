@@ -101,6 +101,16 @@ pub fn prompt_sync_pair(
 }
 
 pub fn prompt_sync_roots(server_ssh_user: &str, server_dns: &str) -> Result<Vec<SyncRootInput>> {
+    println!(
+        "For on-demand access, skip this step and use `eternalMac sync add --cached` after setup."
+    );
+    if !Confirm::new()
+        .with_prompt("Add a project with a full local copy now?")
+        .default(false)
+        .interact()?
+    {
+        return Ok(vec![]);
+    }
     let mut sync_roots = vec![prompt_sync_pair(server_ssh_user, server_dns, 1)?];
     while Confirm::new()
         .with_prompt("Add another sync root?")

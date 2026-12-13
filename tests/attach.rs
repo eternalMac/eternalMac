@@ -88,6 +88,7 @@ fn save_client_config_with_connection(
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: paired_server.into(),
                 server_ssh_user: server_ssh_user.map(str::to_string),
                 server_etterminal_path: server_etterminal_path.map(str::to_string),

@@ -78,6 +78,7 @@ fn save_client_config_with_server_user(
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini".into(),
                 server_ssh_user: server_ssh_user.map(str::to_string),
                 server_etterminal_path: None,
@@ -713,4 +714,43 @@ fn reuse_requires_live_mode_and_ordered_ignore_rules() {
         );
         assert_eq!(result.is_ok(), accepted, "{fixture}");
     }
+}
+
+#[test]
+fn ordinary_add_cannot_replicate_cached_contents_or_their_storage() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::new(Paths::new(home.path().to_owned()));
+    save_client_config_with_server_user(&store, Some("dev"), vec![]);
+    let mut config = store.load_config().unwrap();
+    config
+        .client
+        .as_mut()
+        .unwrap()
+        .cached_roots
+        .push(eternalmac::sync::cached::CachedRoot {
+            name: "work".into(),
+            local: home
+                .path()
+                .canonicalize()
+                .unwrap()
+                .join("work")
+                .display()
+                .to_string(),
+            remote: "dev@mac-mini:~/work".into(),
+            enabled: false,
+            policy: Default::default(),
+        });
+    store.save_config(&config).unwrap();
+    let runner = FakeRunner::success("");
+    for (local, remote) in [
+        ("~/work/sub", "~/other"),
+        ("~/other", "~/work/sub"),
+        ("~/Library", "~/other"),
+    ] {
+        assert!(add_with(&store, &runner, "second", local, remote)
+            .unwrap_err()
+            .to_string()
+            .contains("conflicts"));
+    }
+    assert!(runner.calls.borrow().is_empty());
 }

@@ -213,8 +213,15 @@ pub fn apply_server_setup<R: Runner>(
         .context("locking config for server setup")?;
     let previous = store
         .load_optional_config()
-        .context("reading existing config snapshot before setup")?
-        .filter(|config| matches!(config.role, Role::Server));
+        .context("reading existing config snapshot before setup")?;
+    if previous
+        .as_ref()
+        .and_then(|config| config.client.as_ref())
+        .is_some_and(|client| !client.cached_roots.is_empty())
+    {
+        return Err(anyhow!("remove cached roots with `eternalMac sync remove <name>` before switching to the server role"));
+    }
+    let previous = previous.filter(|config| matches!(config.role, Role::Server));
     let tap_args = tap_args(MUTAGEN_TAP);
     run_checked(runner, "brew", &tap_args)?;
 

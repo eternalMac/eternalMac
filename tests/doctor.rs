@@ -78,6 +78,7 @@ fn client_store_with_unreachable_server(tempdir: &tempfile::TempDir) -> Store {
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini.example.ts.net".into(),
                 server_ssh_user: None,
                 server_etterminal_path: None,
@@ -201,6 +202,7 @@ fn doctor_does_not_ping_when_server_is_reachable() {
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini.example.ts.net".into(),
                 server_ssh_user: None,
                 server_etterminal_path: None,
@@ -331,6 +333,7 @@ fn doctor_reports_degraded_sync_state_for_client() {
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini.example.ts.net".into(),
                 server_ssh_user: None,
                 server_etterminal_path: None,
@@ -384,6 +387,7 @@ fn doctor_reports_client_server_unreachable() {
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini.example.ts.net".into(),
                 server_ssh_user: Some("devuser".into()),
                 server_etterminal_path: Some("/opt/homebrew/bin/etterminal".into()),
@@ -431,6 +435,7 @@ fn doctor_exits_success_when_no_issues_are_found() {
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini.example.ts.net".into(),
                 server_ssh_user: Some("devuser".into()),
                 server_etterminal_path: Some("/opt/homebrew/bin/etterminal".into()),

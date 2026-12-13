@@ -81,6 +81,13 @@ pub fn add_with_ignores<R: Runner>(
     let cwd = std::env::current_dir().context("resolving local sync directory")?;
     let local = normalize_local_path(local, store.home_dir(), &cwd)?;
     let remote = resolve_remote_endpoint(client, remote);
+    crate::sync::cached::check_replica(
+        store.home_dir(),
+        &client.cached_roots,
+        name,
+        &local,
+        &remote,
+    )?;
     let pair = build_pair(name, &local, &remote, None);
 
     let mut sync_pair = SyncPairConfig {

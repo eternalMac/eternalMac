@@ -67,7 +67,12 @@ pub fn run_client(server_override: Option<String>) -> Result<()> {
 
     println!("Client setup complete.");
     println!("Paired server: {}", summary.paired_server);
-    println!("Sync roots: {}", summary.sync_names.join(", "));
+    if summary.sync_names.is_empty() {
+        println!("No sync roots configured.");
+    } else {
+        println!("Sync roots: {}", summary.sync_names.join(", "));
+    }
+    println!("For on-demand file access, run `eternalMac sync add --cached --help`.");
     println!("Next step: run `eternalMac attach` to start working.");
     Ok(())
 }

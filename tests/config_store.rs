@@ -23,6 +23,7 @@ fn config_round_trip_preserves_server_dns_and_client_sync_pairs() {
             tailscale_dns: Some("eternalmac.local".into()),
         }),
         client: Some(ClientConfig {
+            cached_roots: vec![],
             paired_server: "server-1".into(),
             server_ssh_user: Some("devuser".into()),
             server_etterminal_path: Some("/opt/homebrew/bin/etterminal".into()),
@@ -210,4 +211,23 @@ fn config_lock_serializes_writers_and_releases_on_drop() {
     drop(first);
     receiver.recv_timeout(Duration::from_secs(3)).unwrap();
     writer.join().unwrap();
+}
+
+#[test]
+fn cached_roots_are_optional_and_keep_policy_separate_from_mutagen() {
+    let mut client: ClientConfig = toml::from_str("paired_server = 'mini'\npinned = []").unwrap();
+    assert!(client.cached_roots.is_empty());
+    assert!(!toml::to_string(&client).unwrap().contains("cached_roots"));
+    client
+        .cached_roots
+        .push(eternalmac::sync::cached::CachedRoot {
+            name: "src".into(),
+            local: "/Users/me/src".into(),
+            remote: "me@mini:~/src".into(),
+            enabled: true,
+            policy: Default::default(),
+        });
+    let roundtrip: ClientConfig = toml::from_str(&toml::to_string(&client).unwrap()).unwrap();
+    assert_eq!(roundtrip.cached_roots, client.cached_roots);
+    assert!(roundtrip.sync_pairs.is_empty());
 }

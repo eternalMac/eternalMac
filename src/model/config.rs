@@ -32,6 +32,8 @@ pub struct ClientConfig {
     pub pinned: Vec<String>,
     #[serde(default)]
     pub sync_pairs: Vec<SyncPairConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cached_roots: Vec<crate::sync::cached::CachedRoot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

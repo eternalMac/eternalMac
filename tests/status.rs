@@ -228,6 +228,7 @@ fn client_status_renders_dotsync_targets_separately() {
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini".into(),
                 server_ssh_user: Some("devuser".into()),
                 server_etterminal_path: None,

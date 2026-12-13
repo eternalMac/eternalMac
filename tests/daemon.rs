@@ -79,6 +79,7 @@ fn client_health_matches_legacy_home_paths_to_absolute_mutagen_endpoints() {
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini".into(),
                 server_ssh_user: None,
                 server_etterminal_path: None,
@@ -190,6 +191,7 @@ fn client_daemon_restores_remote_pins_and_reports_remote_failures() {
                 role: Role::Client,
                 server: None,
                 client: Some(ClientConfig {
+                    cached_roots: vec![],
                     paired_server: "mac-mini".into(),
                     server_ssh_user: None,
                     server_etterminal_path: None,
@@ -262,6 +264,7 @@ fn invalid_legacy_pins_do_not_prevent_valid_sessions_or_connectivity_checks() {
                     tailscale_dns: None,
                 }),
                 client: (!server_role).then(|| ClientConfig {
+                    cached_roots: vec![],
                     paired_server: "mac-mini".into(),
                     server_ssh_user: None,
                     server_etterminal_path: None,
@@ -321,6 +324,7 @@ fn et_zero_exit_without_acknowledgement_is_not_a_reachable_server() {
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini".into(),
                 server_ssh_user: None,
                 server_etterminal_path: None,
@@ -465,6 +469,7 @@ fn client_run_once_refreshes_sync_state_from_config_and_mutagen_listing() {
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini.example.ts.net".into(),
                 server_ssh_user: None,
                 server_etterminal_path: None,
@@ -568,6 +573,7 @@ fn client_run_once_marks_server_unreachable_when_et_probe_fails() {
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini.example.ts.net".into(),
                 server_ssh_user: Some("devuser".into()),
                 server_etterminal_path: Some("/opt/homebrew/bin/etterminal".into()),
@@ -626,6 +632,7 @@ fn client_run_once_matches_sync_names_exactly() {
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini.example.ts.net".into(),
                 server_ssh_user: None,
                 server_etterminal_path: None,
@@ -698,6 +705,7 @@ fn client_run_once_rejects_ambiguous_names_even_when_one_endpoint_pair_is_health
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini.example.ts.net".into(),
                 server_ssh_user: None,
                 server_etterminal_path: None,
@@ -735,6 +743,7 @@ fn client_failure_state_snapshot_marks_daemon_unhealthy() {
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini.example.ts.net".into(),
                 server_ssh_user: None,
                 server_etterminal_path: None,
@@ -798,6 +807,7 @@ fn server_failure_state_does_not_overwrite_client_role_state() {
             role: Role::Client,
             server: None,
             client: Some(ClientConfig {
+                cached_roots: vec![],
                 paired_server: "mac-mini.example.ts.net".into(),
                 server_ssh_user: None,
                 server_etterminal_path: None,
@@ -1069,6 +1079,7 @@ fn client_run_once_marks_transient_or_failed_sync_as_degraded() {
                 role: Role::Client,
                 server: None,
                 client: Some(ClientConfig {
+                    cached_roots: vec![],
                     paired_server: "mac-mini.example.ts.net".into(),
                     server_ssh_user: None,
                     server_etterminal_path: None,

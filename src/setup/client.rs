@@ -12,6 +12,7 @@ use crate::model::config::{ClientConfig, Config, Role, SessionConfig, SyncPairCo
 use crate::model::state::{State, SyncPairState};
 use crate::platform::launchd::{current_executable_path, write_plist, Definition};
 use crate::process::runner::{Output, Runner};
+use crate::sync::cached::check_roots;
 use crate::sync::service::normalize_local_path;
 use crate::tooling::brew::{install_cask_args, install_formula_args, tap_args};
 use crate::tooling::dependencies::{build_dependency_plan, inspect_installed, MUTAGEN_TAP};
@@ -521,17 +522,27 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
         .context("locking config for client setup")?;
     let previous = store
         .load_optional_config()
-        .context("reading existing config snapshot before setup")?
-        .filter(|config| matches!(config.role, Role::Client))
-        .filter(|config| {
-            config.client.as_ref().is_some_and(|client| {
+        .context("reading existing config snapshot before setup")?;
+    let same_pairing = previous.as_ref().is_some_and(|config| {
+        matches!(config.role, Role::Client)
+            && config.client.as_ref().is_some_and(|client| {
                 client.paired_server == input.paired_server
-                    && client
-                        .server_ssh_user
-                        .as_deref()
-                        .is_none_or(|user| user == input.server_ssh_user)
+                    && match client.server_ssh_user.as_deref() {
+                        Some(user) => user == input.server_ssh_user,
+                        // Legacy configurations could omit the username.
+                        None => client.cached_roots.is_empty(),
+                    }
             })
-        });
+    });
+    if !same_pairing
+        && previous
+            .as_ref()
+            .and_then(|config| config.client.as_ref())
+            .is_some_and(|client| !client.cached_roots.is_empty())
+    {
+        bail!("remove cached roots with `eternalMac sync remove <name>` before changing the paired server or SSH user");
+    }
+    let previous = previous.filter(|_| same_pairing);
     let previous_client = previous.as_ref().and_then(|config| config.client.as_ref());
     if let Some(client) = previous_client {
         let mut existing_names = BTreeSet::new();
@@ -592,15 +603,48 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
         }
     }
 
+    let mut client = ClientConfig {
+        paired_server: input.paired_server.clone(),
+        server_ssh_user: Some(input.server_ssh_user.clone()),
+        server_etterminal_path: None,
+        pinned: previous_client
+            .map(|client| client.pinned.clone())
+            .unwrap_or_default(),
+        cached_roots: previous_client
+            .map(|client| client.cached_roots.clone())
+            .unwrap_or_default(),
+        sync_pairs: input
+            .sync_roots
+            .iter()
+            .map(|root| SyncPairConfig {
+                name: root.name.clone(),
+                local: root.local.clone(),
+                remote: root.remote.clone(),
+                mode: SYNC_MODE_TWO_WAY_RESOLVED.into(),
+                ignore_paths: root.ignore_paths.clone(),
+                kind: root.kind.clone(),
+                label: root.label.clone(),
+            })
+            .collect(),
+    };
+    // Validate the merged roots, including saved replicas and DotSync, before
+    // changing SSH configuration or starting any sessions.
+    check_roots(&paths.home_dir, &client)?;
+
     let tailscale_ok = preflight.tailscale_ok;
     verify_server_ssh_port(runner, &input.paired_server)?;
     ensure_noninteractive_server_ssh(paths, runner, &input.paired_server, &input.server_ssh_user)?;
-    let server_etterminal_path = detect_remote_etterminal_path(runner, &input.paired_server)?;
+    client.server_etterminal_path =
+        Some(detect_remote_etterminal_path(runner, &input.paired_server)?);
 
     // Check every live conflict before replacing configuration or creating any
     // session. A later conflict must not leave earlier roots partially applied.
-    let existing_syncs_output = run_checked(runner, "mutagen", &mutagen_list_args())?;
-    let existing_syncs = parse_list_output(&existing_syncs_output.stdout);
+    let existing_syncs = if input.sync_roots.is_empty() {
+        vec![]
+    } else {
+        let listing = run_checked(runner, "mutagen", &mutagen_list_args())?;
+        parse_list_output(&listing.stdout)
+    };
     let reusable = input
         .sync_roots
         .iter()
@@ -624,37 +668,8 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
         }
     }
 
-    let sync_pairs = input
-        .sync_roots
-        .iter()
-        .map(|root| SyncPairConfig {
-            name: root.name.clone(),
-            local: root.local.clone(),
-            remote: root.remote.clone(),
-            mode: SYNC_MODE_TWO_WAY_RESOLVED.into(),
-            ignore_paths: root.ignore_paths.clone(),
-            kind: root.kind.clone(),
-            label: root.label.clone(),
-        })
-        .collect::<Vec<_>>();
-
-    let config = Config {
-        role: Role::Client,
-        server: None,
-        client: Some(ClientConfig {
-            paired_server: input.paired_server.clone(),
-            server_ssh_user: Some(input.server_ssh_user.clone()),
-            server_etterminal_path: Some(server_etterminal_path),
-            pinned: previous_client
-                .map(|client| client.pinned.clone())
-                .unwrap_or_default(),
-            sync_pairs: sync_pairs.clone(),
-        }),
-        session: previous
-            .map(|config| config.session)
-            .unwrap_or(SessionConfig { auto_attach: true }),
-    };
-    let mut sync_states = sync_pairs
+    let mut sync_states = client
+        .sync_pairs
         .iter()
         .map(|pair| SyncPairState {
             name: pair.name.clone(),
@@ -667,6 +682,26 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
             status: "pending".into(),
         })
         .collect::<Vec<_>>();
+    // Keep cached roots visible while setup reloads the client daemon. Only
+    // Mutagen roots participate in the creation loop below.
+    sync_states.extend(client.cached_roots.iter().map(|root| SyncPairState {
+        name: root.name.clone(),
+        local: root.local.clone(),
+        remote: root.remote.clone(),
+        mode: "cached".into(),
+        ignore_paths: vec![],
+        kind: Some("cached".into()),
+        label: None,
+        status: if root.enabled { "pending" } else { "stopped" }.into(),
+    }));
+    let config = Config {
+        role: Role::Client,
+        server: None,
+        client: Some(client),
+        session: previous
+            .map(|config| config.session)
+            .unwrap_or(SessionConfig { auto_attach: true }),
+    };
     persist_config_and_state(
         paths,
         store,
@@ -712,7 +747,7 @@ pub(crate) fn apply_client_setup_with_preflight<R: Runner>(
         })?;
     }
 
-    let sync_names = sync_pairs
+    let sync_names = sync_states
         .iter()
         .map(|pair| pair.name.clone())
         .collect::<Vec<_>>();
