@@ -30,6 +30,7 @@ pub mod session {
 }
 pub mod sync {
     pub mod cached;
+    pub mod rclone;
     pub mod retention;
     pub mod service;
 }

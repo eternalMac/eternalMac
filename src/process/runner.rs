@@ -108,6 +108,19 @@ fn prepare_command_args<'a>(
     Ok((Cow::Owned(prepared), Some(logs)))
 }
 
+// Keep user-wide rclone remotes, filters and RC listeners out of managed mounts.
+pub(crate) fn external_command(program: &str, candidate: &str) -> Command {
+    let mut cmd = Command::new(candidate);
+    if program == "rclone" {
+        for (key, _) in std::env::vars_os() {
+            if key.as_encoded_bytes().starts_with(b"RCLONE_") {
+                cmd.env_remove(key);
+            }
+        }
+    }
+    cmd
+}
+
 impl Runner for SystemRunner {
     fn run_with_timeout(
         &self,
@@ -121,7 +134,7 @@ impl Runner for SystemRunner {
         let (args, _logs) = prepare_command_args(program, args)?;
         let started = Instant::now();
         for candidate in candidate_program_paths(program) {
-            let child = Command::new(&candidate)
+            let child = external_command(program, &candidate)
                 .args(args.as_ref())
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -146,7 +159,10 @@ impl Runner for SystemRunner {
         let mut last_error = None;
 
         for candidate in &candidates {
-            match Command::new(candidate).args(args.as_ref()).output() {
+            match external_command(program, candidate)
+                .args(args.as_ref())
+                .output()
+            {
                 Ok(output) => {
                     return Ok(Output {
                         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -176,7 +192,10 @@ impl Runner for SystemRunner {
         let mut last_error = None;
 
         for candidate in &candidates {
-            match Command::new(candidate).args(args.as_ref()).status() {
+            match external_command(program, candidate)
+                .args(args.as_ref())
+                .status()
+            {
                 Ok(status) => {
                     return Ok(Output {
                         stdout: String::new(),
@@ -299,7 +318,7 @@ fn capture_with_timeout(child: Child, started: Instant, timeout: Duration) -> Re
     }
 }
 
-fn candidate_program_paths(program: &str) -> Vec<String> {
+pub(crate) fn candidate_program_paths(program: &str) -> Vec<String> {
     if Path::new(program).components().count() > 1 {
         return vec![program.to_string()];
     }
